@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import type {
   AdminStatus,
+  CategoryLabelMap,
+  EditablePaymentMethod,
   Order,
   OrderStatus,
   Product,
@@ -30,7 +32,14 @@ import {
   updateAdminProduct,
   updateAdminSettings,
 } from '../lib/api.ts';
-import { formatBDT, formatDateBn, formatOrderStatus, formatPaymentMethod } from '../lib/format.ts';
+import {
+  CATEGORY_ORDER,
+  formatBDT,
+  formatDateBn,
+  formatOrderStatus,
+  formatPaymentMethod,
+  normalizeStoreSettings,
+} from '../lib/format.ts';
 
 interface PersonalAdminViewProps {
   mode: 'editing' | 'admin';
@@ -77,10 +86,19 @@ export function PersonalAdminView({
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [confirmDeleteOrderId, setConfirmDeleteOrderId] = useState<string | null>(null);
 
+  const normalized = normalizeStoreSettings(settings);
+
   // Store hero settings form
-  const [heroTitle, setHeroTitle] = useState(settings.heroTitle);
-  const [heroSubtitle, setHeroSubtitle] = useState(settings.heroSubtitle);
-  const [heroCta, setHeroCta] = useState(settings.heroCta);
+  const [heroTitle, setHeroTitle] = useState(normalized.heroTitle);
+  const [heroSubtitle, setHeroSubtitle] = useState(normalized.heroSubtitle);
+  const [heroCta, setHeroCta] = useState(normalized.heroCta);
+  const [categoryLabels, setCategoryLabels] = useState<CategoryLabelMap>(normalized.categoryLabels);
+  const [paymentMethods, setPaymentMethods] = useState<EditablePaymentMethod[]>(
+    normalized.paymentMethods
+  );
+  const [dhakaFee, setDhakaFee] = useState(String(normalized.deliveryFees.dhaka));
+  const [outsideFee, setOutsideFee] = useState(String(normalized.deliveryFees.outside_dhaka));
+  const [freeThreshold, setFreeThreshold] = useState(String(normalized.freeDeliveryThreshold));
   const [savingSettings, setSavingSettings] = useState(false);
 
   // New / Edit product form
@@ -95,9 +113,15 @@ export function PersonalAdminView({
   const [savingProd, setSavingProd] = useState(false);
 
   useEffect(() => {
-    setHeroTitle(settings.heroTitle);
-    setHeroSubtitle(settings.heroSubtitle);
-    setHeroCta(settings.heroCta);
+    const next = normalizeStoreSettings(settings);
+    setHeroTitle(next.heroTitle);
+    setHeroSubtitle(next.heroSubtitle);
+    setHeroCta(next.heroCta);
+    setCategoryLabels(next.categoryLabels);
+    setPaymentMethods(next.paymentMethods);
+    setDhakaFee(String(next.deliveryFees.dhaka));
+    setOutsideFee(String(next.deliveryFees.outside_dhaka));
+    setFreeThreshold(String(next.freeDeliveryThreshold));
   }, [settings]);
 
   const loadStatusAndData = async () => {
@@ -148,18 +172,59 @@ export function PersonalAdminView({
     onToast('অ্যাডমিন লগআউট সম্পন্ন');
   };
 
-  const handleSaveHero = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const saveFullSettings = async (successMsg: string) => {
+    if (!paymentMethods.some((m) => m.enabled)) {
+      onToast('অন্তত একটি পেমেন্ট অপশন চালু রাখতে হবে');
+      return;
+    }
     setSavingSettings(true);
     try {
-      const updated = await updateAdminSettings({ heroTitle, heroSubtitle, heroCta });
+      const updated = await updateAdminSettings({
+        heroTitle,
+        heroSubtitle,
+        heroCta,
+        categoryLabels,
+        paymentMethods,
+        deliveryFees: {
+          dhaka: Math.max(0, Math.round(Number(dhakaFee) || 0)),
+          outside_dhaka: Math.max(0, Math.round(Number(outsideFee) || 0)),
+        },
+        freeDeliveryThreshold: Math.max(0, Math.round(Number(freeThreshold) || 0)),
+      });
       onSettingsUpdated(updated);
-      onToast('হোম ব্যানার টেক্সট আপডেট হয়েছে');
+      onToast(successMsg);
     } catch (err) {
       onToast((err as Error).message);
     } finally {
       setSavingSettings(false);
     }
+  };
+
+  const handleSaveHero = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await saveFullSettings('হোম ব্যানার টেক্সট আপডেট হয়েছে');
+  };
+
+  const handleSaveCategories = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await saveFullSettings('ক্যাটাগরির নাম আপডেট হয়েছে');
+  };
+
+  const handleSavePayments = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await saveFullSettings('পেমেন্ট অপশন আপডেট হয়েছে');
+  };
+
+  const handleSaveDelivery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await saveFullSettings('ডেলিভারি চার্জ আপডেট হয়েছে');
+  };
+
+  const updatePaymentField = (
+    id: EditablePaymentMethod['id'],
+    patch: Partial<EditablePaymentMethod>
+  ) => {
+    setPaymentMethods((prev) => prev.map((m) => (m.id === id ? { ...m, ...patch } : m)));
   };
 
   const resetProductForm = () => {
@@ -408,6 +473,188 @@ export function PersonalAdminView({
             </button>
           </form>
 
+          {/* Category Names Editor */}
+          <form
+            onSubmit={handleSaveCategories}
+            className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl p-6 space-y-4"
+          >
+            <h3 className="text-base font-semibold text-[var(--text-primary)]">
+              ক্যাটাগরির নাম এডিট
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {CATEGORY_ORDER.map((catId, idx) => (
+                <div key={catId}>
+                  <label className="block text-xs text-[var(--text-secondary)] mb-1">
+                    {idx + 1}. {catId === 'all' ? 'সব পণ্য' : CATEGORY_OPTIONS.find((c) => c.id === catId)?.label}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={categoryLabels[catId]}
+                    onChange={(e) =>
+                      setCategoryLabels((prev) => ({ ...prev, [catId]: e.target.value }))
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] outline-none focus:border-[var(--text-accent)]"
+                  />
+                </div>
+              ))}
+            </div>
+            <button
+              type="submit"
+              disabled={savingSettings}
+              className="inline-flex items-center gap-1.5 py-2.5 px-5 rounded-lg bg-[#9F2A47] hover:bg-[#B83254] text-xs font-medium text-[#F5ECE8] transition-colors"
+            >
+              <Save className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{savingSettings ? 'সেভ হচ্ছে...' : 'ক্যাটাগরির নাম সেভ করুন'}</span>
+            </button>
+          </form>
+
+          {/* Payment Options Editor */}
+          <form
+            onSubmit={handleSavePayments}
+            className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl p-6 space-y-4"
+          >
+            <h3 className="text-base font-semibold text-[var(--text-primary)]">
+              পেমেন্ট অপশন এডিট
+            </h3>
+            <div className="space-y-4">
+              {paymentMethods.map((method) => (
+                <div
+                  key={method.id}
+                  className="p-4 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-sm font-semibold text-[var(--text-primary)]">
+                      {method.label} ({method.english})
+                    </span>
+                    <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={method.enabled}
+                        onChange={(e) => updatePaymentField(method.id, { enabled: e.target.checked })}
+                        className="accent-[#9F2A47] w-4 h-4"
+                      />
+                      <span>{method.enabled ? 'চালু' : 'বন্ধ'}</span>
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] text-[var(--text-muted)] mb-1">
+                        নাম (বাংলা)
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={method.label}
+                        onChange={(e) => updatePaymentField(method.id, { label: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] outline-none focus:border-[var(--text-accent)]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[var(--text-muted)] mb-1">
+                        ইংরেজি নাম
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={method.english}
+                        onChange={(e) => updatePaymentField(method.id, { english: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] outline-none focus:border-[var(--text-accent)]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[var(--text-muted)] mb-1">
+                        পেমেন্ট নম্বর (Send Money)
+                      </label>
+                      <input
+                        type="tel"
+                        value={method.number}
+                        onChange={(e) => updatePaymentField(method.id, { number: e.target.value })}
+                        placeholder="01XXXXXXXXX"
+                        className="w-full px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] font-mono outline-none focus:border-[var(--text-accent)]"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-[var(--text-muted)] mb-1">
+                      নির্দেশনা
+                    </label>
+                    <input
+                      type="text"
+                      value={method.instruction}
+                      onChange={(e) => updatePaymentField(method.id, { instruction: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] outline-none focus:border-[var(--text-accent)]"
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+            <button
+              type="submit"
+              disabled={savingSettings}
+              className="inline-flex items-center gap-1.5 py-2.5 px-5 rounded-lg bg-[#9F2A47] hover:bg-[#B83254] text-xs font-medium text-[#F5ECE8] transition-colors"
+            >
+              <Save className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{savingSettings ? 'সেভ হচ্ছে...' : 'পেমেন্ট অপশন সেভ করুন'}</span>
+            </button>
+          </form>
+
+          {/* Delivery Charge Editor */}
+          <form
+            onSubmit={handleSaveDelivery}
+            className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl p-6 space-y-4"
+          >
+            <h3 className="text-base font-semibold text-[var(--text-primary)]">
+              ডেলিভারি চার্জ এডিট
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs text-[var(--text-secondary)] mb-1">
+                  ঢাকার ভেতরে (৳)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={dhakaFee}
+                  onChange={(e) => setDhakaFee(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] tabular-nums outline-none focus:border-[var(--text-accent)]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-[var(--text-secondary)] mb-1">
+                  ঢাকার বাইরে (৳)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={outsideFee}
+                  onChange={(e) => setOutsideFee(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] tabular-nums outline-none focus:border-[var(--text-accent)]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-[var(--text-secondary)] mb-1">
+                  ফ্রি ডেলিভারি সীমা (৳)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={freeThreshold}
+                  onChange={(e) => setFreeThreshold(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] tabular-nums outline-none focus:border-[var(--text-accent)]"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={savingSettings}
+              className="inline-flex items-center gap-1.5 py-2.5 px-5 rounded-lg bg-[#9F2A47] hover:bg-[#B83254] text-xs font-medium text-[#F5ECE8] transition-colors"
+            >
+              <Save className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{savingSettings ? 'সেভ হচ্ছে...' : 'ডেলিভারি চার্জ সেভ করুন'}</span>
+            </button>
+          </form>
+
           {/* Add / Edit Product Form */}
           <form
             onSubmit={handleSaveProduct}
@@ -453,7 +700,7 @@ export function PersonalAdminView({
               >
                 {CATEGORY_OPTIONS.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.label}
+                    {categoryLabels[c.id]}
                   </option>
                 ))}
               </select>
@@ -526,7 +773,7 @@ export function PersonalAdminView({
                         {product.title}
                       </p>
                       <p className="text-xs text-[var(--text-muted)] tabular-nums">
-                        {product.categoryLabel} · {formatBDT(product.defaultPrice)}
+                        {categoryLabels[product.category]} · {formatBDT(product.defaultPrice)}
                       </p>
                     </div>
                   </div>

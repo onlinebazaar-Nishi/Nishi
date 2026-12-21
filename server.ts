@@ -329,12 +329,98 @@ interface PersistedStore {
   adminCredential: AdminCredential | null;
 }
 
+const DEFAULT_CATEGORY_LABELS = {
+  all: 'সব পণ্য',
+  condoms: 'কন্ডোম',
+  lubricants: 'লুব্রিকেন্ট',
+  sensual: 'সেনসুয়াল ওয়েল',
+  couples: 'কাপলস কিট',
+  care: 'পার্সোনাল কেয়ার',
+};
+
+const DEFAULT_PAYMENT_METHODS: NonNullable<StoreSettings['paymentMethods']> = [
+  {
+    id: 'bkash',
+    label: 'বিকাশ',
+    english: 'bKash',
+    number: '',
+    instruction: 'bKash অ্যাপ থেকে Send Money নির্বাচন করে নিচের নম্বরে পেমেন্ট সম্পন্ন করুন।',
+    enabled: true,
+  },
+  {
+    id: 'nagad',
+    label: 'নগদ',
+    english: 'Nagad',
+    number: '',
+    instruction: 'Nagad অ্যাপ থেকে Send Money করুন এবং প্রাপ্ত Transaction ID নিচে দিন।',
+    enabled: true,
+  },
+  {
+    id: 'rocket',
+    label: 'রকেট',
+    english: 'Rocket',
+    number: '',
+    instruction: 'Rocket অ্যাপ থেকে Send Money করে আপনার TrxID ও প্রেরক নম্বর যুক্ত করুন।',
+    enabled: true,
+  },
+];
+
 const DEFAULT_SETTINGS: StoreSettings = {
   heroTitle: 'ঘনিষ্ঠ মুহূর্তের জন্য আভিজাত্য ও পূর্ণ গোপনীয়তা',
   heroSubtitle:
-    'প্রিমিয়াম কন্ডোম, লুব্রিকেন্ট ও সেনসুয়াল কালেকশন। যেকোনো পণ্যে ট্যাপ করলেই সরাসরি অর্ডার করতে পারবেন—বিকাশ, নগদ ও রকেটে নাম হাইড সুবিধাসহ।',
+    'প্রিমিয়াম কন্ডোম, লুব্রিকেন্ট ও সেনসুয়াল কালেকশন। যেকোনো পণ্যে ট্যাপ করলেই সরাসরি অর্ডার করতে পারবেন।',
   heroCta: 'কালেকশন দেখুন',
+  categoryLabels: { ...DEFAULT_CATEGORY_LABELS },
+  paymentMethods: DEFAULT_PAYMENT_METHODS.map((m) => ({ ...m })),
+  deliveryFees: { ...DELIVERY_FEES },
+  freeDeliveryThreshold: FREE_DELIVERY_THRESHOLD,
 };
+
+function mergeStoreSettings(input?: Partial<StoreSettings> | null): StoreSettings {
+  const incomingLabels = input?.categoryLabels;
+  const incomingPayments = Array.isArray(input?.paymentMethods) ? input!.paymentMethods : [];
+  return {
+    heroTitle: input?.heroTitle?.trim() || DEFAULT_SETTINGS.heroTitle,
+    heroSubtitle: input?.heroSubtitle?.trim() || DEFAULT_SETTINGS.heroSubtitle,
+    heroCta: input?.heroCta?.trim() || DEFAULT_SETTINGS.heroCta,
+    categoryLabels: {
+      all: incomingLabels?.all?.trim() || DEFAULT_CATEGORY_LABELS.all,
+      condoms: incomingLabels?.condoms?.trim() || DEFAULT_CATEGORY_LABELS.condoms,
+      lubricants: incomingLabels?.lubricants?.trim() || DEFAULT_CATEGORY_LABELS.lubricants,
+      sensual: incomingLabels?.sensual?.trim() || DEFAULT_CATEGORY_LABELS.sensual,
+      couples: incomingLabels?.couples?.trim() || DEFAULT_CATEGORY_LABELS.couples,
+      care: incomingLabels?.care?.trim() || DEFAULT_CATEGORY_LABELS.care,
+    },
+    paymentMethods: DEFAULT_PAYMENT_METHODS.map((def) => {
+      const found = incomingPayments.find((p) => p?.id === def.id);
+      if (!found) return { ...def };
+      return {
+        id: def.id,
+        label: found.label?.trim() || def.label,
+        english: found.english?.trim() || def.english,
+        number: typeof found.number === 'string' ? found.number.trim() : '',
+        instruction: found.instruction?.trim() || def.instruction,
+        enabled: found.enabled !== false,
+      };
+    }),
+    deliveryFees: {
+      dhaka:
+        typeof input?.deliveryFees?.dhaka === 'number' && Number.isFinite(input.deliveryFees.dhaka)
+          ? Math.max(0, Math.round(input.deliveryFees.dhaka))
+          : DELIVERY_FEES.dhaka,
+      outside_dhaka:
+        typeof input?.deliveryFees?.outside_dhaka === 'number' &&
+        Number.isFinite(input.deliveryFees.outside_dhaka)
+          ? Math.max(0, Math.round(input.deliveryFees.outside_dhaka))
+          : DELIVERY_FEES.outside_dhaka,
+    },
+    freeDeliveryThreshold:
+      typeof input?.freeDeliveryThreshold === 'number' &&
+      Number.isFinite(input.freeDeliveryThreshold)
+        ? Math.max(0, Math.round(input.freeDeliveryThreshold))
+        : FREE_DELIVERY_THRESHOLD,
+  };
+}
 
 const CATEGORY_LABELS: Record<ProductCategory, string> = {
   condoms: 'কন্ডোম',
@@ -383,14 +469,7 @@ function loadStore(): PersistedStore {
         Array.isArray(parsed.products) && parsed.products.length > 0
           ? parsed.products
           : [...CATALOG],
-      settings:
-        parsed.settings && typeof parsed.settings === 'object'
-          ? {
-              heroTitle: parsed.settings.heroTitle || DEFAULT_SETTINGS.heroTitle,
-              heroSubtitle: parsed.settings.heroSubtitle || DEFAULT_SETTINGS.heroSubtitle,
-              heroCta: parsed.settings.heroCta || DEFAULT_SETTINGS.heroCta,
-            }
-          : { ...DEFAULT_SETTINGS },
+      settings: mergeStoreSettings(parsed.settings),
       adminCredential: parsed.adminCredential?.hash && parsed.adminCredential?.salt
         ? parsed.adminCredential
         : null,
@@ -721,15 +800,17 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.get('/api/config', (_req, res) => {
+  const getSavedNumber = (id: PaymentMethod) =>
+    store.settings.paymentMethods?.find((m) => m.id === id)?.number?.trim() || '';
   const config: AppConfig = {
     smtpConfigured: isSmtpConfigured(),
     merchantNumbers: {
-      bkash: process.env.BKASH_NUMBER?.trim() || '',
-      nagad: process.env.NAGAD_NUMBER?.trim() || '',
-      rocket: process.env.ROCKET_NUMBER?.trim() || '',
+      bkash: getSavedNumber('bkash') || process.env.BKASH_NUMBER?.trim() || '',
+      nagad: getSavedNumber('nagad') || process.env.NAGAD_NUMBER?.trim() || '',
+      rocket: getSavedNumber('rocket') || process.env.ROCKET_NUMBER?.trim() || '',
     },
-    freeDeliveryThreshold: FREE_DELIVERY_THRESHOLD,
-    deliveryFees: DELIVERY_FEES,
+    freeDeliveryThreshold: store.settings.freeDeliveryThreshold ?? FREE_DELIVERY_THRESHOLD,
+    deliveryFees: store.settings.deliveryFees ?? DELIVERY_FEES,
   };
   res.json(config);
 });
@@ -840,7 +921,63 @@ app.patch('/api/admin/settings', requireAdmin, (req, res) => {
     res.status(400).json({ error: 'শিরোনাম, বিবরণ ও বাটন টেক্সট সঠিকভাবে পূরণ করুন।' });
     return;
   }
-  store.settings = { heroTitle, heroSubtitle, heroCta };
+
+  const current = mergeStoreSettings(store.settings);
+  const rawLabels = req.body?.categoryLabels;
+  const nextLabels = {
+    all: sanitizeText(rawLabels?.all, 40) || current.categoryLabels!.all,
+    condoms: sanitizeText(rawLabels?.condoms, 40) || current.categoryLabels!.condoms,
+    lubricants: sanitizeText(rawLabels?.lubricants, 40) || current.categoryLabels!.lubricants,
+    sensual: sanitizeText(rawLabels?.sensual, 40) || current.categoryLabels!.sensual,
+    couples: sanitizeText(rawLabels?.couples, 40) || current.categoryLabels!.couples,
+    care: sanitizeText(rawLabels?.care, 40) || current.categoryLabels!.care,
+  };
+
+  const rawPayments = Array.isArray(req.body?.paymentMethods) ? req.body.paymentMethods : null;
+  const nextPayments = current.paymentMethods!.map((def) => {
+    const found = rawPayments?.find((p: { id?: string }) => p?.id === def.id);
+    if (!found) return { ...def };
+    return {
+      id: def.id,
+      label: sanitizeText(found.label, 30) || def.label,
+      english: sanitizeText(found.english, 30) || def.english,
+      number: sanitizeText(found.number, 25),
+      instruction: sanitizeText(found.instruction, 220) || def.instruction,
+      enabled: found.enabled !== false,
+    };
+  });
+
+  if (!nextPayments.some((m) => m.enabled)) {
+    res.status(400).json({ error: 'অন্তত একটি পেমেন্ট অপশন চালু রাখতে হবে।' });
+    return;
+  }
+
+  const rawDhaka = req.body?.deliveryFees?.dhaka;
+  const rawOutside = req.body?.deliveryFees?.outside_dhaka;
+  const rawFree = req.body?.freeDeliveryThreshold;
+
+  const dhakaFee =
+    rawDhaka !== undefined && Number.isFinite(Number(rawDhaka))
+      ? Math.min(5000, Math.max(0, Math.round(Number(rawDhaka))))
+      : current.deliveryFees!.dhaka;
+  const outsideFee =
+    rawOutside !== undefined && Number.isFinite(Number(rawOutside))
+      ? Math.min(5000, Math.max(0, Math.round(Number(rawOutside))))
+      : current.deliveryFees!.outside_dhaka;
+  const freeThreshold =
+    rawFree !== undefined && Number.isFinite(Number(rawFree))
+      ? Math.min(100000, Math.max(0, Math.round(Number(rawFree))))
+      : current.freeDeliveryThreshold!;
+
+  store.settings = {
+    heroTitle,
+    heroSubtitle,
+    heroCta,
+    categoryLabels: nextLabels,
+    paymentMethods: nextPayments,
+    deliveryFees: { dhaka: dhakaFee, outside_dhaka: outsideFee },
+    freeDeliveryThreshold: freeThreshold,
+  };
   saveStore(store);
   res.json({ settings: store.settings });
 });
@@ -1293,7 +1430,9 @@ app.post('/api/orders', requireAuth, async (req: AuthedRequest, res) => {
   }
 
   const deliveryZone: DeliveryZone = req.body?.deliveryZone === 'outside_dhaka' ? 'outside_dhaka' : 'dhaka';
-  const deliveryFee = subtotal >= FREE_DELIVERY_THRESHOLD ? 0 : DELIVERY_FEES[deliveryZone];
+  const activeFees = store.settings.deliveryFees ?? DELIVERY_FEES;
+  const activeFreeThreshold = store.settings.freeDeliveryThreshold ?? FREE_DELIVERY_THRESHOLD;
+  const deliveryFee = subtotal >= activeFreeThreshold ? 0 : activeFees[deliveryZone];
   const total = subtotal + deliveryFee;
 
   const phone = sanitizeText(req.body?.phone, 14).replace(/[\s-]/g, '');

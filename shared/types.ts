@@ -95,10 +95,28 @@ export interface AppConfig {
   };
 }
 
+export interface EditablePaymentMethod {
+  id: PaymentMethod;
+  label: string;
+  english: string;
+  number: string;
+  instruction: string;
+  enabled: boolean;
+}
+
+export type CategoryLabelMap = Record<'all' | ProductCategory, string>;
+
 export interface StoreSettings {
   heroTitle: string;
   heroSubtitle: string;
   heroCta: string;
+  categoryLabels?: CategoryLabelMap;
+  paymentMethods?: EditablePaymentMethod[];
+  deliveryFees?: {
+    dhaka: number;
+    outside_dhaka: number;
+  };
+  freeDeliveryThreshold?: number;
 }
 
 export interface AdminStatus {

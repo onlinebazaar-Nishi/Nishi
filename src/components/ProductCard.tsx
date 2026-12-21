@@ -6,6 +6,7 @@ import { useState } from 'react';
 
 interface ProductCardProps {
   product: Product;
+  categoryLabel?: string;
   isWishlisted: boolean;
   lang: AppLang;
   featuredWide?: boolean;
@@ -16,6 +17,7 @@ interface ProductCardProps {
 
 export function ProductCard({
   product,
+  categoryLabel,
   isWishlisted,
   lang,
   featuredWide = false,
@@ -79,7 +81,7 @@ export function ProductCard({
       {/* Unboxed Clean Metadata */}
       <div className={`flex flex-col flex-1 ${featuredWide ? 'p-6 sm:p-7 justify-center' : 'p-5'}`}>
         <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] mb-1.5">
-          <span>{copy.categories[product.category]}</span>
+          <span>{categoryLabel || copy.categories[product.category]}</span>
           {product.badge && (
             <>
               <span aria-hidden="true">·</span>

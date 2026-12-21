@@ -10,7 +10,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import type { CustomerProfile, ProductCategory } from '../../shared/types.ts';
+import type { CategoryLabelMap, CustomerProfile, ProductCategory } from '../../shared/types.ts';
 import { CATEGORY_META } from '../lib/format.ts';
 import { UI_COPY, type AppLang } from '../lib/i18n.ts';
 import { BrandMark } from './BrandMark.tsx';
@@ -27,6 +27,7 @@ interface SidebarProps {
   activeView: ActiveView;
   selectedCategory: 'all' | ProductCategory;
   categoryCounts: Record<string, number>;
+  categoryLabels?: CategoryLabelMap;
   wishlistCount: number;
   ordersCount: number;
   user: CustomerProfile | null;
@@ -43,6 +44,7 @@ export function Sidebar({
   activeView,
   selectedCategory,
   categoryCounts,
+  categoryLabels,
   wishlistCount,
   ordersCount,
   user,
@@ -175,7 +177,11 @@ export function Sidebar({
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]/60'
                 }`}
               >
-                <span className="truncate">{copy.categories[cat.id]}</span>
+                <span className="truncate">
+                  {lang === 'bn' && categoryLabels?.[cat.id]
+                    ? categoryLabels[cat.id]
+                    : copy.categories[cat.id]}
+                </span>
                 <span
                   className={`text-xs tabular-nums shrink-0 ${
                     isSelected ? 'text-[var(--text-accent)]' : 'text-[var(--text-muted)]'

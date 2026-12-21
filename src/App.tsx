@@ -36,7 +36,11 @@ import {
   logoutAccount,
 } from './lib/api.ts';
 import { auth, clearSyncedUid, syncGoogleUserProfile } from './lib/firebase.ts';
-import { CATEGORY_META, HERO_IMAGE } from './lib/format.ts';
+import {
+  CATEGORY_ORDER,
+  HERO_IMAGE,
+  normalizeStoreSettings,
+} from './lib/format.ts';
 import { UI_COPY, type AppLang } from './lib/i18n.ts';
 
 const AGE_GATE_KEY = 'nishi_age_gate_ok_v1';
@@ -71,11 +75,9 @@ export default function App() {
 
   const [products, setProducts] = useState<Product[]>([]);
   const [config, setConfig] = useState<AppConfig>(DEFAULT_CONFIG);
-  const [storeSettings, setStoreSettings] = useState<StoreSettings>({
-    heroTitle: UI_COPY.bn.heroTitle,
-    heroSubtitle: UI_COPY.bn.heroSubtitle,
-    heroCta: UI_COPY.bn.heroCta,
-  });
+  const [storeSettings, setStoreSettings] = useState<StoreSettings>(() =>
+    normalizeStoreSettings(null)
+  );
 
   const [activeView, setActiveView] = useState<ActiveView>('home');
   const [selectedCategory, setSelectedCategory] = useState<'all' | ProductCategory>('all');
@@ -297,7 +299,14 @@ export default function App() {
     showToast(`অর্ডার ${order.referenceCode} গ্রহণ করা হয়েছে`);
   };
 
-  const currentCategoryLabel = copy.categories[selectedCategory];
+  const normalizedSettings = normalizeStoreSettings(storeSettings);
+  const categoryLabels = normalizedSettings.categoryLabels;
+  const getCategoryLabel = (cat: 'all' | ProductCategory) =>
+    lang === 'bn' ? categoryLabels[cat] : copy.categories[cat];
+  const currentCategoryLabel = getCategoryLabel(selectedCategory);
+  const footerPaymentLabels = normalizedSettings.paymentMethods
+    .filter((m) => m.enabled)
+    .map((m) => (lang === 'bn' ? m.label : m.english));
 
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] transition-colors duration-200">
@@ -308,6 +317,7 @@ export default function App() {
         activeView={activeView}
         selectedCategory={selectedCategory}
         categoryCounts={categoryCounts}
+        categoryLabels={categoryLabels}
         wishlistCount={wishlist.length}
         ordersCount={orders.length}
         user={user}
@@ -532,21 +542,21 @@ export default function App() {
               </div>
 
               {activeView === 'shop' && (
-                <div className="flex flex-wrap gap-2 pb-2">
-                  {CATEGORY_META.map((cat) => {
-                    const active = selectedCategory === cat.id;
+                <div className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  {CATEGORY_ORDER.map((catId) => {
+                    const active = selectedCategory === catId;
                     return (
                       <button
-                        key={cat.id}
+                        key={catId}
                         type="button"
-                        onClick={() => setSelectedCategory(cat.id)}
-                        className={`px-4 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                        onClick={() => setSelectedCategory(catId)}
+                        className={`px-4 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                           active
                             ? 'bg-[#9F2A47] text-[#F5ECE8]'
                             : 'bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
                         }`}
                       >
-                        {copy.categories[cat.id]}
+                        {getCategoryLabel(catId)}
                       </button>
                     );
                   })}
@@ -566,6 +576,7 @@ export default function App() {
                     <ProductCard
                       key={product.id}
                       product={product}
+                      categoryLabel={getCategoryLabel(product.category)}
                       isWishlisted={wishlist.includes(product.id)}
                       lang={lang}
                       onSelect={setSelectedProduct}
@@ -606,14 +617,15 @@ export default function App() {
         </main>
 
           {/* Quiet Minimal Footer (non-Home views only) */}
-          {activeView !== 'home' && (
+          {activeView !== 'home' && footerPaymentLabels.length > 0 && (
             <footer className="mt-4 px-4 sm:px-8 lg:px-10 pt-5 pb-22 border-t border-[var(--border-hairline)] text-xs text-[var(--text-secondary)]">
               <div className="max-w-6xl mx-auto flex items-center justify-end gap-3">
-                <span>{copy.footerPayments[0]}</span>
-                <span aria-hidden="true">·</span>
-                <span>{copy.footerPayments[1]}</span>
-                <span aria-hidden="true">·</span>
-                <span>{copy.footerPayments[2]}</span>
+                {footerPaymentLabels.map((label, idx) => (
+                  <span key={`${label}-${idx}`} className="inline-flex items-center gap-3">
+                    {idx > 0 && <span aria-hidden="true">·</span>}
+                    <span>{label}</span>
+                  </span>
+                ))}
               </div>
             </footer>
           )}
@@ -715,6 +727,7 @@ export default function App() {
       {selectedProduct && (
         <ProductDetailModal
           product={selectedProduct}
+          categoryLabel={getCategoryLabel(selectedProduct.category)}
           isWishlisted={wishlist.includes(selectedProduct.id)}
           onClose={() => setSelectedProduct(null)}
           onOrderNow={startDirectOrder}
@@ -738,6 +751,7 @@ export default function App() {
           item={checkoutItem}
           user={user}
           config={config}
+          settings={normalizedSettings}
           onClose={() => setCheckoutItem(null)}
           onOrderCreated={handleOrderCreated}
         />

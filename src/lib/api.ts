@@ -11,7 +11,7 @@ import type {
   StoreSettings,
 } from '../../shared/types.ts';
 import { FALLBACK_CATALOG } from './catalogFallback.ts';
-import { resolveAssetImage } from './format.ts';
+import { normalizeStoreSettings, resolveAssetImage } from './format.ts';
 
 // Session tokens are held strictly in JS memory (never localStorage/sessionStorage)
 let sessionToken: string | null = null;
@@ -19,13 +19,27 @@ let adminToken: string | null = null;
 let staticModeDetected = false;
 
 const STATIC_ORDERS_KEY = 'nishi_static_orders_v1';
+const STATIC_SETTINGS_KEY = 'nishi_static_settings_v1';
 
-const DEFAULT_PUBLIC_SETTINGS: StoreSettings = {
-  heroTitle: 'ঘনিষ্ঠ মুহূর্তের জন্য আভিজাত্য ও পূর্ণ গোপনীয়তা',
-  heroSubtitle:
-    'প্রিমিয়াম কন্ডোম, লুব্রিকেন্ট ও সেনসুয়াল কালেকশন। যেকোনো পণ্যে ট্যাপ করলেই সরাসরি অর্ডার করতে পারবেন—বিকাশ, নগদ ও রকেটে নাম হাইড সুবিধাসহ।',
-  heroCta: 'কালেকশন দেখুন',
-};
+const DEFAULT_PUBLIC_SETTINGS: StoreSettings = normalizeStoreSettings(null);
+
+function readStaticSettings(): StoreSettings {
+  try {
+    const raw = window.localStorage.getItem(STATIC_SETTINGS_KEY);
+    if (!raw) return DEFAULT_PUBLIC_SETTINGS;
+    return normalizeStoreSettings(JSON.parse(raw) as Partial<StoreSettings>);
+  } catch {
+    return DEFAULT_PUBLIC_SETTINGS;
+  }
+}
+
+function writeStaticSettings(settings: StoreSettings): void {
+  try {
+    window.localStorage.setItem(STATIC_SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 const DEFAULT_PUBLIC_CONFIG: AppConfig = {
   smtpConfigured: false,
@@ -159,10 +173,10 @@ export async function fetchAppConfig(): Promise<AppConfig> {
 export async function fetchStoreSettings(): Promise<StoreSettings> {
   try {
     const data = await apiFetch<{ settings: StoreSettings }>('/api/settings');
-    return data.settings;
+    return normalizeStoreSettings(data.settings);
   } catch (err) {
     if ((err as { code?: string }).code === 'STATIC_HOST') {
-      return DEFAULT_PUBLIC_SETTINGS;
+      return readStaticSettings();
     }
     throw err;
   }
@@ -445,15 +459,24 @@ export async function deleteAdminOrder(orderId: string): Promise<void> {
 }
 
 export async function updateAdminSettings(settings: StoreSettings): Promise<StoreSettings> {
-  const data = await apiFetch<{ settings: StoreSettings }>(
-    '/api/admin/settings',
-    {
-      method: 'PATCH',
-      body: JSON.stringify(settings),
-    },
-    true
-  );
-  return data.settings;
+  try {
+    const data = await apiFetch<{ settings: StoreSettings }>(
+      '/api/admin/settings',
+      {
+        method: 'PATCH',
+        body: JSON.stringify(settings),
+      },
+      true
+    );
+    return normalizeStoreSettings(data.settings);
+  } catch (err) {
+    if ((err as { code?: string }).code === 'STATIC_HOST') {
+      const normalized = normalizeStoreSettings(settings);
+      writeStaticSettings(normalized);
+      return normalized;
+    }
+    throw err;
+  }
 }
 
 export interface AdminProductInput {

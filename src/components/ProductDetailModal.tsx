@@ -5,6 +5,7 @@ import { formatBDT } from '../lib/format.ts';
 
 interface ProductDetailModalProps {
   product: Product;
+  categoryLabel?: string;
   isWishlisted: boolean;
   onClose: () => void;
   onOrderNow: (product: Product, variant: ProductVariant, quantity: number) => void;
@@ -13,6 +14,7 @@ interface ProductDetailModalProps {
 
 export function ProductDetailModal({
   product,
+  categoryLabel,
   isWishlisted,
   onClose,
   onOrderNow,
@@ -68,7 +70,7 @@ export function ProductDetailModal({
         {/* Contiguous Purchase Module */}
         <div className="p-6 sm:p-8 flex flex-col max-h-[82vh] overflow-y-auto">
           <div className="flex items-center gap-2 text-xs text-[#927E82] mb-2">
-            <span>{product.categoryLabel}</span>
+            <span>{categoryLabel || product.categoryLabel}</span>
             <span aria-hidden="true">·</span>
             <span>{product.materialNote}</span>
           </div>

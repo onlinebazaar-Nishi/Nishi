@@ -17,9 +17,10 @@ import type {
   PaymentMethod,
   Product,
   ProductVariant,
+  StoreSettings,
 } from '../../shared/types.ts';
 import { createOrder } from '../lib/api.ts';
-import { formatBDT, formatPaymentMethod } from '../lib/format.ts';
+import { formatBDT, normalizeStoreSettings } from '../lib/format.ts';
 
 export interface DirectOrderItem {
   product: Product;
@@ -31,47 +32,30 @@ interface CheckoutModalProps {
   item: DirectOrderItem;
   user: CustomerProfile;
   config: AppConfig;
+  settings?: StoreSettings;
   onClose: () => void;
   onOrderCreated: (order: Order) => void;
 }
 
-const PAYMENT_OPTIONS: Array<{
-  id: PaymentMethod;
-  label: string;
-  english: string;
-  accent: string;
-  instruction: string;
-}> = [
-  {
-    id: 'bkash',
-    label: 'বিকাশ',
-    english: 'bKash',
-    accent: '#E2136E',
-    instruction: 'bKash অ্যাপ থেকে Send Money নির্বাচন করে নিচের নম্বরে পেমেন্ট সম্পন্ন করুন।',
-  },
-  {
-    id: 'nagad',
-    label: 'নগদ',
-    english: 'Nagad',
-    accent: '#F6921E',
-    instruction: 'Nagad অ্যাপ থেকে Send Money করুন এবং প্রাপ্ত Transaction ID নিচে দিন।',
-  },
-  {
-    id: 'rocket',
-    label: 'রকেট',
-    english: 'Rocket',
-    accent: '#8C3494',
-    instruction: 'Rocket অ্যাপ থেকে Send Money করে আপনার TrxID ও প্রেরক নম্বর যুক্ত করুন।',
-  },
-];
+const PAYMENT_ACCENTS: Record<PaymentMethod, string> = {
+  bkash: '#E2136E',
+  nagad: '#F6921E',
+  rocket: '#8C3494',
+};
 
 export function CheckoutModal({
   item,
   user,
   config,
+  settings,
   onClose,
   onOrderCreated,
 }: CheckoutModalProps) {
+  const normalizedSettings = normalizeStoreSettings(settings);
+  const enabledPaymentOptions = normalizedSettings.paymentMethods.filter((m) => m.enabled);
+  const paymentOptions =
+    enabledPaymentOptions.length > 0 ? enabledPaymentOptions : [normalizedSettings.paymentMethods[0]];
+
   const [selectedVariant, setSelectedVariant] = useState<ProductVariant>(item.variant);
   const [quantity, setQuantity] = useState<number>(item.quantity);
   const [deliveryZone, setDeliveryZone] = useState<DeliveryZone>('dhaka');
@@ -80,7 +64,7 @@ export function CheckoutModal({
   const [address, setAddress] = useState('');
   const [deliveryCodeWord, setDeliveryCodeWord] = useState('');
   const [courierNote, setCourierNote] = useState('কল করে বাইরে এসে রিসিভ করবো, বক্স খুলবেন না');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('bkash');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(paymentOptions[0].id);
   const [paymentSenderNumber, setPaymentSenderNumber] = useState('');
   const [paymentTrxId, setPaymentTrxId] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -88,12 +72,20 @@ export function CheckoutModal({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
 
+  const activePayment =
+    paymentOptions.find((p) => p.id === paymentMethod) || paymentOptions[0];
+  const deliveryFees = settings?.deliveryFees ?? config.deliveryFees;
+  const freeThreshold = settings?.freeDeliveryThreshold ?? config.freeDeliveryThreshold;
+
   const subtotal = selectedVariant.price * quantity;
-  const deliveryFee =
-    subtotal >= config.freeDeliveryThreshold ? 0 : config.deliveryFees[deliveryZone];
+  const deliveryFee = subtotal >= freeThreshold ? 0 : deliveryFees[deliveryZone];
   const total = subtotal + deliveryFee;
 
-  const merchantNumber = config.merchantNumbers[paymentMethod];
+  const merchantNumber = activePayment.number?.trim() || config.merchantNumbers[activePayment.id];
+  const formatMethodLabel = (id: PaymentMethod) => {
+    const found = normalizedSettings.paymentMethods.find((m) => m.id === id);
+    return found ? `${found.label} (${found.english})` : id;
+  };
 
   const copyValue = async (key: string, text: string) => {
     try {
@@ -185,7 +177,7 @@ export function CheckoutModal({
               <div className="flex justify-between">
                 <span className="text-[#927E82]">পেমেন্ট মাধ্যম</span>
                 <span className="text-[#F5ECE8]">
-                  {formatPaymentMethod(confirmedOrder.paymentMethod)}
+                  {formatMethodLabel(confirmedOrder.paymentMethod)}
                 </span>
               </div>
               <div className="flex justify-between">
@@ -342,9 +334,9 @@ export function CheckoutModal({
                   }`}
                 >
                   ঢাকার ভেতরে (
-                  {subtotal >= config.freeDeliveryThreshold
+                  {subtotal >= freeThreshold
                     ? 'ফ্রি'
-                    : formatBDT(config.deliveryFees.dhaka)}
+                    : formatBDT(deliveryFees.dhaka)}
                   )
                 </button>
                 <button
@@ -357,9 +349,9 @@ export function CheckoutModal({
                   }`}
                 >
                   ঢাকার বাইরে (
-                  {subtotal >= config.freeDeliveryThreshold
+                  {subtotal >= freeThreshold
                     ? 'ফ্রি'
-                    : formatBDT(config.deliveryFees.outside_dhaka)}
+                    : formatBDT(deliveryFees.outside_dhaka)}
                   )
                 </button>
               </div>
@@ -415,9 +407,17 @@ export function CheckoutModal({
                 <span>২. পেমেন্ট নির্বাচন (বিকাশ, নগদ ও রকেট)</span>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
-                {PAYMENT_OPTIONS.map((opt) => {
-                  const active = paymentMethod === opt.id;
+              <div
+                className={`grid gap-3 ${
+                  paymentOptions.length === 1
+                    ? 'grid-cols-1'
+                    : paymentOptions.length === 2
+                      ? 'grid-cols-2'
+                      : 'grid-cols-3'
+                }`}
+              >
+                {paymentOptions.map((opt) => {
+                  const active = activePayment.id === opt.id;
                   return (
                     <button
                       key={opt.id}
@@ -431,7 +431,7 @@ export function CheckoutModal({
                     >
                       <span
                         className="block w-8 h-0.5 mx-auto mb-2 rounded-full"
-                        style={{ backgroundColor: opt.accent }}
+                        style={{ backgroundColor: PAYMENT_ACCENTS[opt.id] }}
                         aria-hidden="true"
                       />
                       <span className="text-sm font-semibold">{opt.label}</span>
@@ -442,13 +442,11 @@ export function CheckoutModal({
               </div>
 
               <div className="p-4 rounded-xl bg-[#120C10] border border-[#F4E4E0]/10 space-y-2.5 text-xs text-[#E4D7D3]">
-                <p className="text-[#B8A5A8]">
-                  {PAYMENT_OPTIONS.find((p) => p.id === paymentMethod)?.instruction}
-                </p>
+                <p className="text-[#B8A5A8]">{activePayment.instruction}</p>
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <div>
                     <span className="text-[#927E82]">
-                      স্টোর {formatPaymentMethod(paymentMethod)} নম্বর:{' '}
+                      স্টোর {formatMethodLabel(activePayment.id)} নম্বর:{' '}
                     </span>
                     {merchantNumber ? (
                       <span className="font-mono text-sm text-[#D8B898] font-semibold">
@@ -456,7 +454,7 @@ export function CheckoutModal({
                       </span>
                     ) : (
                       <span className="text-[#D8B898]">
-                        স্টোর ওনার Secrets-এ নম্বর সেট করবেন
+                        এডিটিং প্যানেল থেকে নম্বর যুক্ত করুন
                       </span>
                     )}
                   </div>

@@ -1,4 +1,11 @@
-import type { OrderStatus, PaymentMethod, ProductCategory } from '../../shared/types.ts';
+import type {
+  CategoryLabelMap,
+  EditablePaymentMethod,
+  OrderStatus,
+  PaymentMethod,
+  ProductCategory,
+  StoreSettings,
+} from '../../shared/types.ts';
 import heroVelvetImg from '../assets/images/hero_velvet_sanctuary_1797836255212.jpg';
 import condomsImg from '../assets/images/cat_condoms_minimal_1797836256851.jpg';
 import lubricantsImg from '../assets/images/cat_lubricants_amber_1797836256969.jpg';
@@ -30,6 +37,103 @@ export function resolveAssetImage(url: string | undefined, category?: ProductCat
   if (url && /^https?:\/\//i.test(url)) return url;
   if (category && CATEGORY_IMAGES[category]) return CATEGORY_IMAGES[category];
   return heroVelvetImg;
+}
+
+export const CATEGORY_ORDER: Array<'all' | ProductCategory> = [
+  'all',
+  'condoms',
+  'lubricants',
+  'sensual',
+  'couples',
+  'care',
+];
+
+export const DEFAULT_CATEGORY_LABELS: CategoryLabelMap = {
+  all: 'সব পণ্য',
+  condoms: 'কন্ডোম',
+  lubricants: 'লুব্রিকেন্ট',
+  sensual: 'সেনসুয়াল ওয়েল',
+  couples: 'কাপলস কিট',
+  care: 'পার্সোনাল কেয়ার',
+};
+
+export const DEFAULT_PAYMENT_METHODS: EditablePaymentMethod[] = [
+  {
+    id: 'bkash',
+    label: 'বিকাশ',
+    english: 'bKash',
+    number: '',
+    instruction: 'bKash অ্যাপ থেকে Send Money নির্বাচন করে নিচের নম্বরে পেমেন্ট সম্পন্ন করুন।',
+    enabled: true,
+  },
+  {
+    id: 'nagad',
+    label: 'নগদ',
+    english: 'Nagad',
+    number: '',
+    instruction: 'Nagad অ্যাপ থেকে Send Money করুন এবং প্রাপ্ত Transaction ID নিচে দিন।',
+    enabled: true,
+  },
+  {
+    id: 'rocket',
+    label: 'রকেট',
+    english: 'Rocket',
+    number: '',
+    instruction: 'Rocket অ্যাপ থেকে Send Money করে আপনার TrxID ও প্রেরক নম্বর যুক্ত করুন।',
+    enabled: true,
+  },
+];
+
+export function normalizeStoreSettings(input?: Partial<StoreSettings> | null): Required<StoreSettings> {
+  const labels: CategoryLabelMap = {
+    all: input?.categoryLabels?.all?.trim() || DEFAULT_CATEGORY_LABELS.all,
+    condoms: input?.categoryLabels?.condoms?.trim() || DEFAULT_CATEGORY_LABELS.condoms,
+    lubricants: input?.categoryLabels?.lubricants?.trim() || DEFAULT_CATEGORY_LABELS.lubricants,
+    sensual: input?.categoryLabels?.sensual?.trim() || DEFAULT_CATEGORY_LABELS.sensual,
+    couples: input?.categoryLabels?.couples?.trim() || DEFAULT_CATEGORY_LABELS.couples,
+    care: input?.categoryLabels?.care?.trim() || DEFAULT_CATEGORY_LABELS.care,
+  };
+
+  const incomingPayments = Array.isArray(input?.paymentMethods) ? input!.paymentMethods : [];
+  const paymentMethods: EditablePaymentMethod[] = DEFAULT_PAYMENT_METHODS.map((def) => {
+    const found = incomingPayments.find((p) => p?.id === def.id);
+    if (!found) return { ...def };
+    return {
+      id: def.id,
+      label: found.label?.trim() || def.label,
+      english: found.english?.trim() || def.english,
+      number: typeof found.number === 'string' ? found.number.trim() : '',
+      instruction: found.instruction?.trim() || def.instruction,
+      enabled: found.enabled !== false,
+    };
+  });
+
+  const dhakaFee =
+    typeof input?.deliveryFees?.dhaka === 'number' && Number.isFinite(input.deliveryFees.dhaka)
+      ? Math.max(0, Math.round(input.deliveryFees.dhaka))
+      : 60;
+  const outsideFee =
+    typeof input?.deliveryFees?.outside_dhaka === 'number' &&
+    Number.isFinite(input.deliveryFees.outside_dhaka)
+      ? Math.max(0, Math.round(input.deliveryFees.outside_dhaka))
+      : 120;
+  const freeThreshold =
+    typeof input?.freeDeliveryThreshold === 'number' &&
+    Number.isFinite(input.freeDeliveryThreshold)
+      ? Math.max(0, Math.round(input.freeDeliveryThreshold))
+      : 2500;
+
+  return {
+    heroTitle: input?.heroTitle?.trim() || 'ঘনিষ্ঠ মুহূর্তের জন্য আভিজাত্য ও পূর্ণ গোপনীয়তা',
+    heroSubtitle:
+      input?.heroSubtitle?.trim() ||
+      'প্রিমিয়াম কন্ডোম, লুব্রিকেন্ট ও সেনসুয়াল কালেকশন। যেকোনো পণ্যে ট্যাপ করলেই সরাসরি অর্ডার করতে পারবেন।',
+    heroCta: input?.heroCta?.trim() || 'কালেকশন দেখুন',
+    categoryLabels: labels,
+    paymentMethods,
+    deliveryFees: { dhaka: dhakaFee, outside_dhaka: outsideFee },
+    freeDeliveryThreshold: freeThreshold,
+  };
 }
 
 export const CATEGORY_META: Array<{
