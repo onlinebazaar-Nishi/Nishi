@@ -97,7 +97,7 @@ export function Sidebar({
           onClick={() => handleNav('home')}
           className="flex items-center gap-3 text-left group"
         >
-          <BrandMark className="w-8 h-8 shrink-0" />
+          <BrandMark className="w-11 h-11 shrink-0 shadow-md" />
           <div className="min-w-0">
             <span className="font-editorial text-2xl font-semibold tracking-wide text-[var(--text-primary)] block leading-none">
               {copy.brandName}

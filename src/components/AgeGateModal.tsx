@@ -15,7 +15,7 @@ export function AgeGateModal({ onConfirm }: AgeGateModalProps) {
     >
       <div className="w-full max-w-md bg-[#171115] border border-[#F4E4E0]/12 rounded-2xl p-8 text-center shadow-2xl">
         <div className="flex justify-center mb-5">
-          <BrandMark className="w-11 h-11" />
+          <BrandMark className="w-20 h-20 shadow-xl" />
         </div>
 
         <p className="text-xs tracking-[0.18em] text-[#D8B898] mb-2">১৮+ প্রাইভেট স্পেস</p>
@@ -23,7 +23,7 @@ export function AgeGateModal({ onConfirm }: AgeGateModalProps) {
           id="age-gate-title"
           className="font-editorial text-3xl font-semibold text-[#F5ECE8] mb-3"
         >
-          নিশি (Nishi) বুটিকে স্বাগতম
+          NISHI বুটিকে স্বাগতম
         </h1>
         <p className="text-sm leading-relaxed text-[#B8A5A8] mb-6">
           এই ওয়েবসাইটটি শুধুমাত্র ১৮ বছর বা তার বেশি বয়সী প্রাপ্তবয়স্কদের জন্য। আমাদের প্রতিটি ডেলিভারি ও পেমেন্ট সম্পূর্ণ গোপনীয় রাখা হয়।
