@@ -304,9 +304,6 @@ export default function App() {
   const getCategoryLabel = (cat: 'all' | ProductCategory) =>
     lang === 'bn' ? categoryLabels[cat] : copy.categories[cat];
   const currentCategoryLabel = getCategoryLabel(selectedCategory);
-  const footerPaymentLabels = normalizedSettings.paymentMethods
-    .filter((m) => m.enabled)
-    .map((m) => (lang === 'bn' ? m.label : m.english));
 
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] transition-colors duration-200">
@@ -381,24 +378,6 @@ export default function App() {
               >
                 <Menu className="w-5 h-5" />
               </button>
-
-              {/* Search bar hidden ONLY on Home view; visible everywhere else */}
-              {activeView !== 'home' && (
-                <div className="relative w-full">
-                  <Search
-                    className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                    aria-hidden="true"
-                  />
-                  <input
-                    type="search"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder={copy.searchPlaceholder}
-                    aria-label={copy.searchAria}
-                    className="w-full pl-10 pr-4 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--text-accent)] outline-none"
-                  />
-                </div>
-              )}
             </div>
 
             {/* Plain text-only PROFILE action (shows Google photo + real name once signed in) */}
@@ -446,7 +425,7 @@ export default function App() {
             className={`relative z-10 flex-1 w-full ${
               activeView === 'home'
                 ? 'min-h-0 flex flex-col justify-start gap-6 sm:gap-7 overflow-y-auto px-7 sm:px-12 pt-5 sm:pt-7 pb-8'
-                : 'max-w-6xl mx-auto px-4 sm:px-8 lg:px-10 pt-4 sm:pt-5 pb-6'
+                : 'max-w-6xl mx-auto px-4 sm:px-8 lg:px-10 pt-4 sm:pt-5 pb-24'
             }`}
           >
             {activeView === 'home' && (
@@ -542,7 +521,7 @@ export default function App() {
               </div>
 
               {activeView === 'shop' && (
-                <div className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <div className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   {CATEGORY_ORDER.map((catId) => {
                     const active = selectedCategory === catId;
                     return (
@@ -562,6 +541,21 @@ export default function App() {
                   })}
                 </div>
               )}
+
+              <div className="relative w-full">
+                <Search
+                  className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={copy.searchPlaceholder}
+                  aria-label={copy.searchAria}
+                  className="w-full pl-10 pr-4 py-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--text-accent)] outline-none"
+                />
+              </div>
 
               {filteredProducts.length === 0 ? (
                 <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-12 text-center space-y-2">
@@ -615,20 +609,6 @@ export default function App() {
             />
           )}
         </main>
-
-          {/* Quiet Minimal Footer (non-Home views only) */}
-          {activeView !== 'home' && footerPaymentLabels.length > 0 && (
-            <footer className="mt-4 px-4 sm:px-8 lg:px-10 pt-5 pb-22 border-t border-[var(--border-hairline)] text-xs text-[var(--text-secondary)]">
-              <div className="max-w-6xl mx-auto flex items-center justify-end gap-3">
-                {footerPaymentLabels.map((label, idx) => (
-                  <span key={`${label}-${idx}`} className="inline-flex items-center gap-3">
-                    {idx > 0 && <span aria-hidden="true">·</span>}
-                    <span>{label}</span>
-                  </span>
-                ))}
-              </div>
-            </footer>
-          )}
         </div>
       </div>
 
