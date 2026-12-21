@@ -1,0 +1,464 @@
+import type {
+  AdminStatus,
+  AppConfig,
+  CustomerProfile,
+  DeliveryZone,
+  Order,
+  OrderStatus,
+  PaymentMethod,
+  Product,
+  ProductCategory,
+  StoreSettings,
+} from '../../shared/types.ts';
+import { FALLBACK_CATALOG } from './catalogFallback.ts';
+import { resolveAssetImage } from './format.ts';
+
+// Session tokens are held strictly in JS memory (never localStorage/sessionStorage)
+let sessionToken: string | null = null;
+let adminToken: string | null = null;
+let staticModeDetected = false;
+
+const STATIC_ORDERS_KEY = 'nishi_static_orders_v1';
+
+const DEFAULT_PUBLIC_SETTINGS: StoreSettings = {
+  heroTitle: 'ঘনিষ্ঠ মুহূর্তের জন্য আভিজাত্য ও পূর্ণ গোপনীয়তা',
+  heroSubtitle:
+    'প্রিমিয়াম কন্ডোম, লুব্রিকেন্ট ও সেনসুয়াল কালেকশন। যেকোনো পণ্যে ট্যাপ করলেই সরাসরি অর্ডার করতে পারবেন—বিকাশ, নগদ ও রকেটে নাম হাইড সুবিধাসহ।',
+  heroCta: 'কালেকশন দেখুন',
+};
+
+const DEFAULT_PUBLIC_CONFIG: AppConfig = {
+  smtpConfigured: false,
+  merchantNumbers: { bkash: '', nagad: '', rocket: '' },
+  freeDeliveryThreshold: 2500,
+  deliveryFees: { dhaka: 60, outside_dhaka: 120 },
+};
+
+function readStaticOrders(): Order[] {
+  try {
+    const raw = window.localStorage.getItem(STATIC_ORDERS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    return Array.isArray(parsed) ? (parsed as Order[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStaticOrders(orders: Order[]): void {
+  try {
+    window.localStorage.setItem(STATIC_ORDERS_KEY, JSON.stringify(orders));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function makeStaticRefCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
+  for (let i = 0; i < 6; i++) {
+    suffix += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return `NSH-${suffix}`;
+}
+
+export function isStaticHostMode(): boolean {
+  return staticModeDetected;
+}
+
+export function setAuthToken(token: string | null): void {
+  sessionToken = token;
+}
+
+export function getAuthToken(): string | null {
+  return sessionToken;
+}
+
+export function setAdminToken(token: string | null): void {
+  adminToken = token;
+}
+
+async function apiFetch<T>(url: string, options: RequestInit = {}, useAdminToken = false): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (!headers.has('Content-Type') && options.body) {
+    headers.set('Content-Type', 'application/json');
+  }
+  const activeToken = useAdminToken ? adminToken : sessionToken;
+  if (activeToken) {
+    headers.set('Authorization', `Bearer ${activeToken}`);
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(url, { ...options, headers });
+  } catch {
+    staticModeDetected = true;
+    const error = new Error('সার্ভারে সংযোগ পাওয়া যায়নি।') as Error & {
+      code?: string;
+      status?: number;
+    };
+    error.code = 'STATIC_HOST';
+    error.status = 0;
+    throw error;
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  if (res.status === 404 && !contentType.includes('application/json')) {
+    staticModeDetected = true;
+    const error = new Error('স্ট্যাটিক হোস্টিং মোড সক্রিয়।') as Error & {
+      code?: string;
+      status?: number;
+    };
+    error.code = 'STATIC_HOST';
+    error.status = 404;
+    throw error;
+  }
+
+  let payload: unknown = null;
+  try {
+    payload = await res.json();
+  } catch {
+    payload = null;
+  }
+
+  if (!res.ok) {
+    const errObj = payload as { error?: string; code?: string } | null;
+    const error = new Error(errObj?.error || 'সার্ভারে সাময়িক সমস্যা হয়েছে।') as Error & {
+      code?: string;
+      status?: number;
+    };
+    error.code = errObj?.code;
+    error.status = res.status;
+    throw error;
+  }
+
+  if (payload === null && !contentType.includes('application/json')) {
+    staticModeDetected = true;
+    const error = new Error('স্ট্যাটিক হোস্টিং মোড সক্রিয়।') as Error & {
+      code?: string;
+      status?: number;
+    };
+    error.code = 'STATIC_HOST';
+    error.status = res.status;
+    throw error;
+  }
+
+  return payload as T;
+}
+
+export async function fetchAppConfig(): Promise<AppConfig> {
+  try {
+    return await apiFetch<AppConfig>('/api/config');
+  } catch (err) {
+    if ((err as { code?: string }).code === 'STATIC_HOST') {
+      return DEFAULT_PUBLIC_CONFIG;
+    }
+    throw err;
+  }
+}
+
+export async function fetchStoreSettings(): Promise<StoreSettings> {
+  try {
+    const data = await apiFetch<{ settings: StoreSettings }>('/api/settings');
+    return data.settings;
+  } catch (err) {
+    if ((err as { code?: string }).code === 'STATIC_HOST') {
+      return DEFAULT_PUBLIC_SETTINGS;
+    }
+    throw err;
+  }
+}
+
+export async function fetchProducts(): Promise<Product[]> {
+  try {
+    const data = await apiFetch<{ products: Product[] }>('/api/products');
+    return data.products.map((p) => ({ ...p, image: resolveAssetImage(p.image, p.category) }));
+  } catch (err) {
+    if ((err as { code?: string }).code === 'STATIC_HOST') {
+      return FALLBACK_CATALOG;
+    }
+    throw err;
+  }
+}
+
+export async function requestGmailOtp(params: {
+  email: string;
+  dob: string;
+  ageConfirmed: boolean;
+}): Promise<{
+  sent: boolean;
+  maskedEmail: string;
+  expiresInSeconds: number;
+  cooldownSeconds: number;
+}> {
+  return apiFetch('/api/auth/request-otp', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+}
+
+export async function verifyGmailOtp(params: {
+  email: string;
+  otp: string;
+}): Promise<{ token: string; user: CustomerProfile }> {
+  const result = await apiFetch<{ token: string; user: CustomerProfile }>('/api/auth/verify-otp', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+  setAuthToken(result.token);
+  return result;
+}
+
+export async function loginWithGoogleIdToken(
+  idToken: string
+): Promise<{ token: string; user: CustomerProfile }> {
+  const result = await apiFetch<{ token: string; user: CustomerProfile }>('/api/auth/google', {
+    method: 'POST',
+    body: JSON.stringify({ idToken }),
+  });
+  setAuthToken(result.token);
+  return result;
+}
+
+export async function fetchMe(): Promise<CustomerProfile> {
+  const data = await apiFetch<{ user: CustomerProfile }>('/api/auth/me');
+  return data.user;
+}
+
+export async function updateProfile(params: {
+  displayAlias?: string;
+  defaultHideNameOnPayment?: boolean;
+}): Promise<CustomerProfile> {
+  const data = await apiFetch<{ user: CustomerProfile }>('/api/auth/profile', {
+    method: 'PATCH',
+    body: JSON.stringify(params),
+  });
+  return data.user;
+}
+
+export async function logoutAccount(): Promise<void> {
+  try {
+    if (!staticModeDetected) {
+      await apiFetch('/api/auth/logout', { method: 'POST' });
+    }
+  } finally {
+    setAuthToken(null);
+  }
+}
+
+export async function fetchOrders(): Promise<Order[]> {
+  try {
+    const data = await apiFetch<{ orders: Order[] }>('/api/orders');
+    return data.orders;
+  } catch (err) {
+    if ((err as { code?: string }).code === 'STATIC_HOST') {
+      return readStaticOrders();
+    }
+    throw err;
+  }
+}
+
+export interface CreateOrderInput {
+  items: Array<{ productId: string; variantId: string; quantity: number }>;
+  deliveryZone: DeliveryZone;
+  recipientName: string;
+  recipientNameHidden: boolean;
+  phone: string;
+  address: string;
+  deliveryCodeWord: string;
+  courierNote: string;
+  paymentMethod: PaymentMethod;
+  hideNameOnPayment: boolean;
+  paymentSenderNumber: string;
+  paymentTrxId: string;
+}
+
+export async function createOrder(input: CreateOrderInput): Promise<Order> {
+  try {
+    const data = await apiFetch<{ order: Order }>('/api/orders', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return data.order;
+  } catch (err) {
+    if ((err as { code?: string }).code === 'STATIC_HOST') {
+      const items = input.items
+        .map((line) => {
+          const product = FALLBACK_CATALOG.find((p) => p.id === line.productId);
+          if (!product) return null;
+          const variant = product.variants.find((v) => v.id === line.variantId) || product.variants[0];
+          const unitPrice = variant.price;
+          return {
+            productId: product.id,
+            variantId: variant.id,
+            title: product.title,
+            variantLabel: variant.label,
+            quantity: line.quantity,
+            unitPrice,
+            lineTotal: unitPrice * line.quantity,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+      const subtotal = items.reduce((s, i) => s + i.lineTotal, 0);
+      const deliveryFee =
+        subtotal >= DEFAULT_PUBLIC_CONFIG.freeDeliveryThreshold
+          ? 0
+          : DEFAULT_PUBLIC_CONFIG.deliveryFees[input.deliveryZone];
+      const ref = makeStaticRefCode();
+      const order: Order = {
+        id: `ord-${Date.now()}`,
+        referenceCode: ref,
+        ownerEmail: 'local-preview',
+        items,
+        subtotal,
+        deliveryFee,
+        total: subtotal + deliveryFee,
+        deliveryZone: input.deliveryZone,
+        recipientDisplay: input.recipientNameHidden ? input.deliveryCodeWord : input.recipientName,
+        recipientNameHidden: input.recipientNameHidden,
+        phone: input.phone,
+        address: input.address,
+        deliveryCodeWord: input.deliveryCodeWord,
+        courierNote: input.courierNote,
+        plainPackagingLabel: 'ব্যক্তিগত পার্সেল (কোনো ব্র্যান্ড নাম নেই)',
+        paymentMethod: input.paymentMethod,
+        hideNameOnPayment: input.hideNameOnPayment,
+        paymentBillingAlias: input.hideNameOnPayment ? `REF-${ref}` : input.recipientName,
+        paymentSenderNumber: input.paymentSenderNumber,
+        paymentTrxId: input.paymentTrxId,
+        status: 'pending_verification',
+        createdAt: new Date().toISOString(),
+      };
+      writeStaticOrders([order, ...readStaticOrders()]);
+      return order;
+    }
+    throw err;
+  }
+}
+
+export async function cancelOrder(orderId: string): Promise<Order> {
+  try {
+    const data = await apiFetch<{ order: Order }>(`/api/orders/${encodeURIComponent(orderId)}/cancel`, {
+      method: 'POST',
+    });
+    return data.order;
+  } catch (err) {
+    if ((err as { code?: string }).code === 'STATIC_HOST') {
+      const orders = readStaticOrders();
+      const target = orders.find((o) => o.id === orderId);
+      if (!target) throw new Error('অর্ডারটি পাওয়া যায়নি।');
+      target.status = 'cancelled';
+      writeStaticOrders(orders);
+      return target;
+    }
+    throw err;
+  }
+}
+
+// Admin API (strictly uses in-memory admin Bearer token)
+export async function fetchAdminStatus(): Promise<AdminStatus> {
+  return apiFetch<AdminStatus>('/api/admin/status', {}, true);
+}
+
+export async function setupAdminPasscode(passcode: string): Promise<{ token: string }> {
+  const res = await apiFetch<{ token: string }>('/api/admin/setup', {
+    method: 'POST',
+    body: JSON.stringify({ passcode }),
+  });
+  setAdminToken(res.token);
+  return res;
+}
+
+export async function loginAdminPasscode(passcode: string): Promise<{ token: string }> {
+  const res = await apiFetch<{ token: string }>('/api/admin/login', {
+    method: 'POST',
+    body: JSON.stringify({ passcode }),
+  });
+  setAdminToken(res.token);
+  return res;
+}
+
+export async function logoutAdmin(): Promise<void> {
+  try {
+    await apiFetch('/api/admin/logout', { method: 'POST' }, true);
+  } finally {
+    setAdminToken(null);
+  }
+}
+
+export async function fetchAdminOrders(): Promise<Order[]> {
+  const data = await apiFetch<{ orders: Order[] }>('/api/admin/orders', {}, true);
+  return data.orders;
+}
+
+export async function updateAdminOrderStatus(
+  orderId: string,
+  status: OrderStatus
+): Promise<Order> {
+  const data = await apiFetch<{ order: Order }>(
+    `/api/admin/orders/${encodeURIComponent(orderId)}/status`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    },
+    true
+  );
+  return data.order;
+}
+
+export async function updateAdminSettings(settings: StoreSettings): Promise<StoreSettings> {
+  const data = await apiFetch<{ settings: StoreSettings }>(
+    '/api/admin/settings',
+    {
+      method: 'PATCH',
+      body: JSON.stringify(settings),
+    },
+    true
+  );
+  return data.settings;
+}
+
+export interface AdminProductInput {
+  title: string;
+  subtitle: string;
+  category: ProductCategory;
+  description: string;
+  price: number;
+  inStock: boolean;
+  badge?: string;
+}
+
+export async function createAdminProduct(input: AdminProductInput): Promise<Product> {
+  const data = await apiFetch<{ product: Product }>(
+    '/api/admin/products',
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+    },
+    true
+  );
+  return data.product;
+}
+
+export async function updateAdminProduct(
+  productId: string,
+  input: Partial<AdminProductInput>
+): Promise<Product> {
+  const data = await apiFetch<{ product: Product }>(
+    `/api/admin/products/${encodeURIComponent(productId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    },
+    true
+  );
+  return data.product;
+}
+
+export async function deleteAdminProduct(productId: string): Promise<void> {
+  await apiFetch(
+    `/api/admin/products/${encodeURIComponent(productId)}`,
+    { method: 'DELETE' },
+    true
+  );
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Nishi — 18+ প্রাইভেট ওয়েলনেস বুটিক",
+  "description": "সম্পূর্ণ গোপনীয় ডেলিভারি, Gmail OTP বয়স যাচাই এবং বিকাশ, নগদ ও রকেট পেমেন্ট সুবিধাসহ একটি প্রিমিয়াম 18+ ইনটিমেট ওয়েলনেস ইকমার্স স্টোর।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
