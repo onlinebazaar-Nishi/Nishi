@@ -2,7 +2,6 @@ import { useState } from 'react';
 import {
   CheckCircle2,
   Copy,
-  EyeOff,
   Lock,
   Minus,
   PackageCheck,
@@ -76,14 +75,12 @@ export function CheckoutModal({
   const [selectedVariant, setSelectedVariant] = useState<ProductVariant>(item.variant);
   const [quantity, setQuantity] = useState<number>(item.quantity);
   const [deliveryZone, setDeliveryZone] = useState<DeliveryZone>('dhaka');
-  const [recipientName, setRecipientName] = useState(user.displayAlias);
-  const [recipientNameHidden, setRecipientNameHidden] = useState(true);
+  const [recipientName, setRecipientName] = useState(user.displayAlias || '');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
   const [deliveryCodeWord, setDeliveryCodeWord] = useState('');
   const [courierNote, setCourierNote] = useState('কল করে বাইরে এসে রিসিভ করবো, বক্স খুলবেন না');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('bkash');
-  const [hideNameOnPayment, setHideNameOnPayment] = useState(user.defaultHideNameOnPayment);
   const [paymentSenderNumber, setPaymentSenderNumber] = useState('');
   const [paymentTrxId, setPaymentTrxId] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -97,9 +94,6 @@ export function CheckoutModal({
   const total = subtotal + deliveryFee;
 
   const merchantNumber = config.merchantNumbers[paymentMethod];
-  const previewRef = hideNameOnPayment
-    ? 'প্রাইভেট কোড · NSH-XXXX'
-    : `${recipientName || user.displayAlias} · NSH-XXXX`;
 
   const copyValue = async (key: string, text: string) => {
     try {
@@ -126,13 +120,13 @@ export function CheckoutModal({
         ],
         deliveryZone,
         recipientName,
-        recipientNameHidden,
+        recipientNameHidden: false,
         phone,
         address,
         deliveryCodeWord,
         courierNote,
         paymentMethod,
-        hideNameOnPayment,
+        hideNameOnPayment: false,
         paymentSenderNumber,
         paymentTrxId,
       });
@@ -193,10 +187,6 @@ export function CheckoutModal({
                 <span className="text-[#F5ECE8]">
                   {formatPaymentMethod(confirmedOrder.paymentMethod)}
                 </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#927E82]">বিলিং পরিচয় (গোপন)</span>
-                <span className="text-[#D8B898]">{confirmedOrder.paymentBillingAlias}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#927E82]">TrxID</span>
@@ -309,42 +299,23 @@ export function CheckoutModal({
                 <span>১. গোপনীয় হোম ডেলিভারি তথ্য</span>
               </div>
 
-              <label className="flex items-center justify-between gap-4 p-3.5 rounded-xl bg-[#120C10] border border-[#F4E4E0]/10 cursor-pointer">
-                <div>
-                  <span className="text-sm font-medium text-[#F5ECE8] block">
-                    পার্সেলে আসল নামের পরিবর্তে কোড/অ্যালিয়াস ব্যবহার করুন
-                  </span>
-                  <span className="text-xs text-[#927E82]">
-                    কুরিয়ারের লেবেলে আপনার নামের বদলে "{user.displayAlias}" লেখা থাকবে
-                  </span>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={recipientNameHidden}
-                  onChange={(e) => setRecipientNameHidden(e.target.checked)}
-                  className="accent-[#9F2A47] w-4 h-4 shrink-0"
-                />
-              </label>
-
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {!recipientNameHidden && (
-                  <div className="space-y-1.5">
-                    <label htmlFor="chk-name" className="block text-xs text-[#B8A5A8]">
-                      প্রাপকের নাম
-                    </label>
-                    <input
-                      id="chk-name"
-                      type="text"
-                      required={!recipientNameHidden}
-                      value={recipientName}
-                      onChange={(e) => setRecipientName(e.target.value)}
-                      placeholder="আপনার নাম"
-                      className="w-full px-3.5 py-2.5 rounded-lg bg-[#0E0A0D] border border-[#F4E4E0]/12 text-sm text-[#F5ECE8] outline-none focus:border-[#D8B898]"
-                    />
-                  </div>
-                )}
+                <div className="space-y-1.5">
+                  <label htmlFor="chk-name" className="block text-xs text-[#B8A5A8]">
+                    প্রাপকের নাম
+                  </label>
+                  <input
+                    id="chk-name"
+                    type="text"
+                    required
+                    value={recipientName}
+                    onChange={(e) => setRecipientName(e.target.value)}
+                    placeholder="আপনার নাম"
+                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#0E0A0D] border border-[#F4E4E0]/12 text-sm text-[#F5ECE8] outline-none focus:border-[#D8B898]"
+                  />
+                </div>
 
-                <div className={`space-y-1.5 ${recipientNameHidden ? 'sm:col-span-2' : ''}`}>
+                <div className="space-y-1.5">
                   <label htmlFor="chk-phone" className="block text-xs text-[#B8A5A8]">
                     মোবাইল নম্বর (শুধু ডেলিভারি কল দেওয়ার জন্য)
                   </label>
@@ -443,27 +414,6 @@ export function CheckoutModal({
                 <Lock className="w-4 h-4 text-[#D8B898]" aria-hidden="true" />
                 <span>২. পেমেন্ট নির্বাচন (বিকাশ, নগদ ও রকেট)</span>
               </div>
-
-              <label className="flex items-center justify-between gap-4 p-4 rounded-xl bg-[#1E1319] border border-[#9F2A47]/40 cursor-pointer">
-                <div className="flex items-start gap-3">
-                  <EyeOff className="w-4 h-4 text-[#D8B898] shrink-0 mt-0.5" aria-hidden="true" />
-                  <div>
-                    <span className="text-sm font-medium text-[#F5ECE8] block">
-                      পেমেন্ট গেটওয়েতে আমার নাম হাইড রাখুন
-                    </span>
-                    <span className="text-xs text-[#B8A5A8] block mt-0.5">
-                      বিলিং ও রসিদে আপনার নামের বদলে দেখাবে:{' '}
-                      <span className="text-[#D8B898]">{previewRef}</span>
-                    </span>
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={hideNameOnPayment}
-                  onChange={(e) => setHideNameOnPayment(e.target.checked)}
-                  className="accent-[#9F2A47] w-4 h-4 shrink-0"
-                />
-              </label>
 
               <div className="grid grid-cols-3 gap-3">
                 {PAYMENT_OPTIONS.map((opt) => {

@@ -1,4 +1,4 @@
-import { EyeOff, Package, ShieldCheck } from 'lucide-react';
+import { Package, ShieldCheck } from 'lucide-react';
 import type { CustomerProfile, Order } from '../../shared/types.ts';
 import {
   formatBDT,
@@ -12,7 +12,6 @@ interface OrdersViewProps {
   orders: Order[];
   loading: boolean;
   onOpenAuth: () => void;
-  onCancelOrder: (orderId: string) => void;
   onGoShop: () => void;
 }
 
@@ -21,7 +20,6 @@ export function OrdersView({
   orders,
   loading,
   onOpenAuth,
-  onCancelOrder,
   onGoShop,
 }: OrdersViewProps) {
   if (!user) {
@@ -91,15 +89,6 @@ export function OrdersView({
                       <span>{formatPaymentMethod(order.paymentMethod)}</span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono">{order.paymentTrxId}</span>
-                      {order.hideNameOnPayment && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="inline-flex items-center gap-1 text-[var(--text-accent)]">
-                            <EyeOff className="w-3 h-3" aria-hidden="true" />
-                            <span>নাম হাইড করা</span>
-                          </span>
-                        </>
-                      )}
                     </div>
                   </div>
                   <div className="text-right">
@@ -125,19 +114,6 @@ export function OrdersView({
                       <span className="tabular-nums text-[var(--text-secondary)]">{formatBDT(item.lineTotal)}</span>
                     </div>
                   ))}
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[var(--border-hairline)] text-xs text-[var(--text-muted)]">
-                  <span>প্রাপক লেবেল: {order.recipientDisplay} · কোডওয়ার্ড: {order.deliveryCodeWord}</span>
-                  {order.status === 'pending_verification' && (
-                    <button
-                      type="button"
-                      onClick={() => onCancelOrder(order.id)}
-                      className="text-[#9F2A47] dark:text-[#D15374] hover:opacity-80 transition-opacity"
-                    >
-                      অর্ডার বাতিল করুন
-                    </button>
-                  )}
                 </div>
               </div>
             );

@@ -820,6 +820,18 @@ app.patch('/api/admin/orders/:id/status', requireAdmin, (req, res) => {
   res.json({ order });
 });
 
+app.delete('/api/admin/orders/:id', requireAdmin, (req, res) => {
+  const orderId = sanitizeText(req.params.id, 64);
+  const idx = store.orders.findIndex((o) => o.id === orderId);
+  if (idx === -1) {
+    res.status(404).json({ error: 'অর্ডারটি পাওয়া যায়নি।' });
+    return;
+  }
+  store.orders.splice(idx, 1);
+  saveStore(store);
+  res.json({ deleted: true, id: orderId });
+});
+
 app.patch('/api/admin/settings', requireAdmin, (req, res) => {
   const heroTitle = sanitizeText(req.body?.heroTitle, 120);
   const heroSubtitle = sanitizeText(req.body?.heroSubtitle, 320);

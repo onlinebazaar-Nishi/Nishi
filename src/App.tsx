@@ -28,7 +28,6 @@ import { ProductDetailModal } from './components/ProductDetailModal.tsx';
 import { Sidebar, type ActiveView } from './components/Sidebar.tsx';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import {
-  cancelOrder,
   fetchAppConfig,
   fetchOrders,
   fetchProducts,
@@ -296,16 +295,6 @@ export default function App() {
   const handleOrderCreated = (order: Order) => {
     setOrders((prev) => [order, ...prev]);
     showToast(`অর্ডার ${order.referenceCode} গ্রহণ করা হয়েছে`);
-  };
-
-  const handleCancelOrder = async (orderId: string) => {
-    try {
-      const updated = await cancelOrder(orderId);
-      setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
-      showToast('অর্ডারটি বাতিল করা হয়েছে');
-    } catch (err) {
-      showToast((err as Error).message);
-    }
   };
 
   const currentCategoryLabel = copy.categories[selectedCategory];
@@ -595,7 +584,6 @@ export default function App() {
               orders={orders}
               loading={loadingOrders}
               onOpenAuth={() => setIsAuthOpen(true)}
-              onCancelOrder={handleCancelOrder}
               onGoShop={() => {
                 setSelectedCategory('all');
                 setActiveView('shop');

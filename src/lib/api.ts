@@ -387,23 +387,61 @@ export async function logoutAdmin(): Promise<void> {
 }
 
 export async function fetchAdminOrders(): Promise<Order[]> {
-  const data = await apiFetch<{ orders: Order[] }>('/api/admin/orders', {}, true);
-  return data.orders;
+  try {
+    const data = await apiFetch<{ orders: Order[] }>('/api/admin/orders', {}, true);
+    return data.orders;
+  } catch (err) {
+    if ((err as { code?: string }).code === 'STATIC_HOST') {
+      return readStaticOrders();
+    }
+    throw err;
+  }
 }
 
 export async function updateAdminOrderStatus(
   orderId: string,
   status: OrderStatus
 ): Promise<Order> {
-  const data = await apiFetch<{ order: Order }>(
-    `/api/admin/orders/${encodeURIComponent(orderId)}/status`,
-    {
-      method: 'PATCH',
-      body: JSON.stringify({ status }),
-    },
-    true
-  );
-  return data.order;
+  try {
+    const data = await apiFetch<{ order: Order }>(
+      `/api/admin/orders/${encodeURIComponent(orderId)}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      },
+      true
+    );
+    return data.order;
+  } catch (err) {
+    if ((err as { code?: string }).code === 'STATIC_HOST') {
+      const orders = readStaticOrders();
+      const target = orders.find((o) => o.id === orderId);
+      if (!target) throw new Error('অর্ডারটি পাওয়া যায়নি।');
+      target.status = status;
+      writeStaticOrders(orders);
+      return target;
+    }
+    throw err;
+  }
+}
+
+export async function deleteAdminOrder(orderId: string): Promise<void> {
+  try {
+    await apiFetch(
+      `/api/admin/orders/${encodeURIComponent(orderId)}`,
+      { method: 'DELETE' },
+      true
+    );
+  } catch (err) {
+    if ((err as { code?: string }).code === 'STATIC_HOST') {
+      const orders = readStaticOrders();
+      const next = orders.filter((o) => o.id !== orderId);
+      if (next.length === orders.length) throw new Error('অর্ডারটি পাওয়া যায়নি।');
+      writeStaticOrders(next);
+      return;
+    }
+    throw err;
+  }
 }
 
 export async function updateAdminSettings(settings: StoreSettings): Promise<StoreSettings> {

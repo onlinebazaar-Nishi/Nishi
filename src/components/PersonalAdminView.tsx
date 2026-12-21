@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  CheckCircle2,
   Edit3,
   Lock,
   LogOut,
@@ -18,6 +19,7 @@ import type {
 } from '../../shared/types.ts';
 import {
   createAdminProduct,
+  deleteAdminOrder,
   deleteAdminProduct,
   fetchAdminOrders,
   fetchAdminStatus,
@@ -72,6 +74,8 @@ export function PersonalAdminView({
 
   const [orders, setOrders] = useState<Order[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
+  const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [confirmDeleteOrderId, setConfirmDeleteOrderId] = useState<string | null>(null);
 
   // Store hero settings form
   const [heroTitle, setHeroTitle] = useState(settings.heroTitle);
@@ -222,12 +226,29 @@ export function PersonalAdminView({
   };
 
   const handleOrderStatus = async (orderId: string, newStatus: OrderStatus) => {
+    setBusyOrderId(orderId);
     try {
       const updated = await updateAdminOrderStatus(orderId, newStatus);
       setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
-      onToast('অর্ডারের অবস্থা আপডেট হয়েছে');
+      onToast(newStatus === 'confirmed' ? 'অর্ডার কনফার্ম করা হয়েছে' : 'অর্ডারের অবস্থা আপডেট হয়েছে');
     } catch (err) {
       onToast((err as Error).message);
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const handleDeleteOrder = async (orderId: string) => {
+    setBusyOrderId(orderId);
+    try {
+      await deleteAdminOrder(orderId);
+      setOrders((prev) => prev.filter((o) => o.id !== orderId));
+      setConfirmDeleteOrderId(null);
+      onToast('অর্ডার ডিলিট করা হয়েছে');
+    } catch (err) {
+      onToast((err as Error).message);
+    } finally {
+      setBusyOrderId(null);
     }
   };
 
@@ -593,17 +614,68 @@ export function PersonalAdminView({
                         <span className="text-lg font-semibold text-[var(--text-accent)] tabular-nums">
                           {formatBDT(order.total)}
                         </span>
-                        <select
-                          value={order.status}
-                          onChange={(e) => handleOrderStatus(order.id, e.target.value as OrderStatus)}
-                          className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] outline-none focus:border-[var(--text-accent)]"
-                        >
-                          {ORDER_STATUS_OPTIONS.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                          <select
+                            value={order.status}
+                            disabled={busyOrderId === order.id}
+                            onChange={(e) => handleOrderStatus(order.id, e.target.value as OrderStatus)}
+                            className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] outline-none focus:border-[var(--text-accent)] disabled:opacity-60"
+                          >
+                            {ORDER_STATUS_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+
+                          {order.status !== 'confirmed' ? (
+                            <button
+                              type="button"
+                              disabled={busyOrderId === order.id}
+                              onClick={() => handleOrderStatus(order.id, 'confirmed')}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1C3A2F] border border-[#5EA88A]/45 text-xs font-medium text-[#8FD4B6] hover:bg-[#244A3C] disabled:opacity-60 transition-colors whitespace-nowrap"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>কনফার্ম করুন</span>
+                            </button>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#1C2D26] border border-[#5EA88A]/30 text-xs text-[#8FD4B6] whitespace-nowrap">
+                              <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>কনফার্মড</span>
+                            </span>
+                          )}
+
+                          {confirmDeleteOrderId === order.id ? (
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={busyOrderId === order.id}
+                                onClick={() => handleDeleteOrder(order.id)}
+                                className="px-2.5 py-1.5 rounded-lg bg-[#9F2A47] hover:bg-[#B83254] text-xs font-medium text-[#F5ECE8] disabled:opacity-60 transition-colors whitespace-nowrap"
+                              >
+                                হ্যাঁ, ডিলিট
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyOrderId === order.id}
+                                onClick={() => setConfirmDeleteOrderId(null)}
+                                className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-subtle)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors whitespace-nowrap"
+                              >
+                                না
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={busyOrderId === order.id}
+                              onClick={() => setConfirmDeleteOrderId(order.id)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#3A1722] border border-[#9F2A47]/45 text-xs font-medium text-[#F4CFD9] hover:bg-[#4D1E2D] disabled:opacity-60 transition-colors whitespace-nowrap"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>ডিলিট করুন</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
