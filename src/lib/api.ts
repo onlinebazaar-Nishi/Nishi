@@ -7,11 +7,11 @@ import type {
   OrderStatus,
   PaymentMethod,
   Product,
-  ProductCategory,
   StoreSettings,
 } from '../../shared/types.ts';
 import { FALLBACK_CATALOG } from './catalogFallback.ts';
 import { normalizeStoreSettings, resolveAssetImage } from './format.ts';
+import { MAX_MEDIA_SIZE_BYTES, saveLocalMedia } from './mediaStore.ts';
 
 // Session tokens are held strictly in JS memory (never localStorage/sessionStorage)
 let sessionToken: string | null = null;
@@ -20,8 +20,28 @@ let staticModeDetected = false;
 
 const STATIC_ORDERS_KEY = 'nishi_static_orders_v1';
 const STATIC_SETTINGS_KEY = 'nishi_static_settings_v1';
+const STATIC_PRODUCTS_KEY = 'nishi_static_products_v1';
 
 const DEFAULT_PUBLIC_SETTINGS: StoreSettings = normalizeStoreSettings(null);
+
+function readStaticProducts(): Product[] {
+  try {
+    const raw = window.localStorage.getItem(STATIC_PRODUCTS_KEY);
+    if (!raw) return FALLBACK_CATALOG;
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) && parsed.length > 0 ? (parsed as Product[]) : FALLBACK_CATALOG;
+  } catch {
+    return FALLBACK_CATALOG;
+  }
+}
+
+function writeStaticProducts(products: Product[]): void {
+  try {
+    window.localStorage.setItem(STATIC_PRODUCTS_KEY, JSON.stringify(products));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function readStaticSettings(): StoreSettings {
   try {
@@ -188,7 +208,10 @@ export async function fetchProducts(): Promise<Product[]> {
     return data.products.map((p) => ({ ...p, image: resolveAssetImage(p.image, p.category) }));
   } catch (err) {
     if ((err as { code?: string }).code === 'STATIC_HOST') {
-      return FALLBACK_CATALOG;
+      return readStaticProducts().map((p) => ({
+        ...p,
+        image: resolveAssetImage(p.image, p.category),
+      }));
     }
     throw err;
   }
@@ -482,44 +505,193 @@ export async function updateAdminSettings(settings: StoreSettings): Promise<Stor
 export interface AdminProductInput {
   title: string;
   subtitle: string;
-  category: ProductCategory;
+  category: string;
+  categoryLabel?: string;
   description: string;
   price: number;
   inStock: boolean;
   badge?: string;
+  image?: string;
+  video?: string;
+}
+
+export async function uploadAdminMedia(
+  file: File,
+  onProgress?: (percent: number) => void
+): Promise<{ url: string; mediaType: 'image' | 'video' }> {
+  if (file.size > MAX_MEDIA_SIZE_BYTES) {
+    throw new Error('ফাইলের সাইজ সর্বোচ্চ ১০০ MB হতে পারবে।');
+  }
+  const mediaType: 'image' | 'video' = file.type.startsWith('video/') ? 'video' : 'image';
+  const contentType = file.type || (mediaType === 'video' ? 'video/mp4' : 'image/jpeg');
+
+  if (staticModeDetected) {
+    onProgress?.(40);
+    const localUrl = await saveLocalMedia(file);
+    onProgress?.(100);
+    return { url: localUrl, mediaType };
+  }
+
+  return new Promise<{ url: string; mediaType: 'image' | 'video' }>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/admin/upload', true);
+    xhr.setRequestHeader('Content-Type', contentType);
+    if (adminToken) {
+      xhr.setRequestHeader('Authorization', `Bearer ${adminToken}`);
+    }
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && onProgress) {
+        onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)));
+      }
+    };
+
+    xhr.onload = async () => {
+      const respType = xhr.getResponseHeader('content-type') || '';
+      if (xhr.status === 404 && !respType.includes('application/json')) {
+        staticModeDetected = true;
+        try {
+          const localUrl = await saveLocalMedia(file);
+          onProgress?.(100);
+          resolve({ url: localUrl, mediaType });
+        } catch (err) {
+          reject(err);
+        }
+        return;
+      }
+
+      let body: { url?: string; mediaType?: 'image' | 'video'; error?: string } = {};
+      try {
+        body = JSON.parse(xhr.responseText || '{}');
+      } catch {
+        body = {};
+      }
+
+      if (xhr.status >= 200 && xhr.status < 300 && body.url) {
+        onProgress?.(100);
+        resolve({ url: body.url, mediaType: body.mediaType || mediaType });
+      } else {
+        reject(new Error(body.error || 'ফাইল আপলোডে সমস্যা হয়েছে।'));
+      }
+    };
+
+    xhr.onerror = async () => {
+      staticModeDetected = true;
+      try {
+        const localUrl = await saveLocalMedia(file);
+        onProgress?.(100);
+        resolve({ url: localUrl, mediaType });
+      } catch (err) {
+        reject(err);
+      }
+    };
+
+    xhr.send(file);
+  });
 }
 
 export async function createAdminProduct(input: AdminProductInput): Promise<Product> {
-  const data = await apiFetch<{ product: Product }>(
-    '/api/admin/products',
-    {
-      method: 'POST',
-      body: JSON.stringify(input),
-    },
-    true
-  );
-  return data.product;
+  try {
+    const data = await apiFetch<{ product: Product }>(
+      '/api/admin/products',
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      },
+      true
+    );
+    return data.product;
+  } catch (err) {
+    if ((err as { code?: string }).code === 'STATIC_HOST') {
+      const catText = (input.categoryLabel || input.category || 'অন্যান্য').trim();
+      const created: Product = {
+        id: `prod-${Date.now()}`,
+        slug: `item-${Date.now()}`,
+        title: input.title.trim(),
+        subtitle: input.subtitle.trim() || catText,
+        category: input.category.trim() || catText,
+        categoryLabel: catText,
+        description: input.description.trim() || input.subtitle.trim() || input.title.trim(),
+        highlights: ['১০০% আনব্র্যান্ডেড গোপনীয় ডেলিভারি', 'গুণগত মান যাচাইকৃত'],
+        safetyNote: 'ঠান্ডা ও শুষ্ক স্থানে সংরক্ষণ করুন।',
+        image: resolveAssetImage(input.image, input.category),
+        video: input.video || undefined,
+        badge: input.badge?.trim() || undefined,
+        inStock: input.inStock !== false,
+        defaultPrice: Math.round(input.price),
+        materialNote: catText,
+        variants: [{ id: 'v-default', label: 'স্ট্যান্ডার্ড প্যাক', price: Math.round(input.price) }],
+      };
+      writeStaticProducts([created, ...readStaticProducts()]);
+      return created;
+    }
+    throw err;
+  }
 }
 
 export async function updateAdminProduct(
   productId: string,
   input: Partial<AdminProductInput>
 ): Promise<Product> {
-  const data = await apiFetch<{ product: Product }>(
-    `/api/admin/products/${encodeURIComponent(productId)}`,
-    {
-      method: 'PATCH',
-      body: JSON.stringify(input),
-    },
-    true
-  );
-  return data.product;
+  try {
+    const data = await apiFetch<{ product: Product }>(
+      `/api/admin/products/${encodeURIComponent(productId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      },
+      true
+    );
+    return data.product;
+  } catch (err) {
+    if ((err as { code?: string }).code === 'STATIC_HOST') {
+      const list = readStaticProducts();
+      const idx = list.findIndex((p) => p.id === productId);
+      if (idx === -1) throw new Error('পণ্যটি পাওয়া যায়নি।');
+      const current = list[idx];
+      const catText = (input.categoryLabel || input.category || current.categoryLabel).trim();
+      const nextPrice =
+        typeof input.price === 'number' && Number.isFinite(input.price)
+          ? Math.round(input.price)
+          : current.defaultPrice;
+      const updated: Product = {
+        ...current,
+        title: input.title?.trim() || current.title,
+        subtitle: input.subtitle !== undefined ? input.subtitle.trim() : current.subtitle,
+        description: input.description !== undefined ? input.description.trim() : current.description,
+        category: input.category !== undefined ? input.category.trim() : current.category,
+        categoryLabel: catText,
+        materialNote: catText,
+        image: input.image ? resolveAssetImage(input.image, input.category) : current.image,
+        video: input.video === '' ? undefined : input.video ?? current.video,
+        badge: input.badge !== undefined ? input.badge.trim() || undefined : current.badge,
+        inStock: input.inStock !== undefined ? input.inStock : current.inStock,
+        defaultPrice: nextPrice,
+        variants:
+          current.variants.length > 0
+            ? [{ ...current.variants[0], price: nextPrice }, ...current.variants.slice(1)]
+            : [{ id: 'v-default', label: 'স্ট্যান্ডার্ড প্যাক', price: nextPrice }],
+      };
+      list[idx] = updated;
+      writeStaticProducts(list);
+      return updated;
+    }
+    throw err;
+  }
 }
 
 export async function deleteAdminProduct(productId: string): Promise<void> {
-  await apiFetch(
-    `/api/admin/products/${encodeURIComponent(productId)}`,
-    { method: 'DELETE' },
-    true
-  );
+  try {
+    await apiFetch(
+      `/api/admin/products/${encodeURIComponent(productId)}`,
+      { method: 'DELETE' },
+      true
+    );
+  } catch (err) {
+    if ((err as { code?: string }).code === 'STATIC_HOST') {
+      writeStaticProducts(readStaticProducts().filter((p) => p.id !== productId));
+      return;
+    }
+    throw err;
+  }
 }

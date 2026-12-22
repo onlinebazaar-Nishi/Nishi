@@ -4,7 +4,7 @@ export type AppTheme = 'dark' | 'light';
 export const UI_COPY = {
   bn: {
     brandName: 'NISHI',
-    brandSub: '18+',
+    brandSub: '',
     menuHeading: 'মেনু',
     categoriesHeading: 'ক্যাটাগরি',
     personalHeading: 'পার্সোনাল',
@@ -31,8 +31,7 @@ export const UI_COPY = {
     featuredEyebrow: 'নির্বাচিত কালেকশন',
     featuredTitle: 'জনপ্রিয় ১৮+ কালেকশন ওয়েলনেস পণ্য',
     homeMissionTitle: 'আপনাদের সেবায় আমাদের লক্ষ্য',
-    homeMissionBody:
-      'আপনার ব্যক্তিগত সুরক্ষা, সম্মান ও স্বাচ্ছন্দ্য নিশ্চিত করাই আমাদের একমাত্র অঙ্গীকার। প্রতিটি অর্ডার সর্বোচ্চ গোপনীয়তা ও যত্নের সঙ্গে আপনার দোরগোড়ায় পৌঁছে দিতে আমরা সর্বদা প্রতিশ্রুতিবদ্ধ।',
+    homeMissionBody: '',
     viewAll: 'সব পণ্য দেখুন',
     categoryEyebrow: 'ক্যাটাগরি',
     wishlistEyebrow: 'সংরক্ষিত তালিকা',
@@ -60,7 +59,7 @@ export const UI_COPY = {
   },
   en: {
     brandName: 'NISHI',
-    brandSub: '18+',
+    brandSub: '',
     menuHeading: 'Menu',
     categoriesHeading: 'Categories',
     personalHeading: 'Personal',
@@ -87,8 +86,7 @@ export const UI_COPY = {
     featuredEyebrow: 'Featured',
     featuredTitle: 'Popular 18+ Wellness Collection',
     homeMissionTitle: 'Serving You Is Our Mission',
-    homeMissionBody:
-      'Your privacy, dignity, and comfort remain our highest promise. Every order is handled with discreet care and delivered quietly straight to your door.',
+    homeMissionBody: '',
     viewAll: 'View All Products',
     categoryEyebrow: 'Category',
     wishlistEyebrow: 'Saved Items',

@@ -16,12 +16,13 @@ export interface Product {
   slug: string;
   title: string;
   subtitle: string;
-  category: ProductCategory;
+  category: ProductCategory | (string & {});
   categoryLabel: string;
   description: string;
   highlights: string[];
   safetyNote: string;
   image: string;
+  video?: string;
   badge?: string;
   inStock: boolean;
   variants: ProductVariant[];

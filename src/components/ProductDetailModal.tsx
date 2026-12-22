@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Check, Heart, Minus, PackageCheck, Plus, ShieldCheck, X } from 'lucide-react';
+import { Check, Heart, Image as ImageIcon, Minus, PackageCheck, Plus, ShieldCheck, Video, X } from 'lucide-react';
 import type { Product, ProductVariant } from '../../shared/types.ts';
 import { formatBDT } from '../lib/format.ts';
+import { useResolvedMedia } from '../lib/mediaStore.ts';
 
 interface ProductDetailModalProps {
   product: Product;
@@ -23,6 +24,10 @@ export function ProductDetailModal({
   const [selectedVariant, setSelectedVariant] = useState<ProductVariant>(product.variants[0]);
   const [quantity, setQuantity] = useState(1);
   const [imgFailed, setImgFailed] = useState(false);
+  const [mediaTab, setMediaTab] = useState<'image' | 'video'>('image');
+  const resolvedImage = useResolvedMedia(product.image);
+  const resolvedVideo = useResolvedMedia(product.video);
+  const hasVideo = Boolean(product.video);
 
   const handleOrder = () => {
     onOrderNow(product, selectedVariant, quantity);
@@ -50,19 +55,58 @@ export function ProductDetailModal({
           <X className="w-5 h-5" />
         </button>
 
-        {/* Image Column */}
-        <div className="bg-[#1F171C] flex items-stretch min-h-[280px] md:min-h-[460px]">
-          {!imgFailed ? (
-            <img
-              src={product.image}
-              alt={product.title}
-              referrerPolicy="no-referrer"
-              onError={() => setImgFailed(true)}
-              className="w-full h-full object-cover"
-            />
-          ) : (
-            <div className="w-full h-full bg-gradient-to-br from-[#2B1A22] to-[#120C10] flex items-center justify-center p-8 text-center">
-              <span className="font-editorial text-2xl text-[#D8B898]">{product.title}</span>
+        {/* Image / Video Column */}
+        <div className="relative bg-[#1F171C] flex flex-col min-h-[280px] md:min-h-[460px]">
+          <div className="flex-1 flex items-center justify-center overflow-hidden bg-black/40">
+            {mediaTab === 'video' && hasVideo && resolvedVideo ? (
+              <video
+                src={resolvedVideo}
+                controls
+                playsInline
+                preload="metadata"
+                className="w-full h-full max-h-[480px] object-contain bg-black"
+              />
+            ) : !imgFailed && resolvedImage ? (
+              <img
+                src={resolvedImage}
+                alt={product.title}
+                referrerPolicy="no-referrer"
+                onError={() => setImgFailed(true)}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="w-full h-full bg-gradient-to-br from-[#2B1A22] to-[#120C10] flex items-center justify-center p-8 text-center">
+                <span className="font-editorial text-2xl text-[#D8B898]">{product.title}</span>
+              </div>
+            )}
+          </div>
+
+          {hasVideo && (
+            <div className="flex items-center justify-center gap-2 p-3 bg-[#120C10]/90 border-t border-[#F4E4E0]/10">
+              <button
+                type="button"
+                onClick={() => setMediaTab('image')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                  mediaTab === 'image'
+                    ? 'bg-[#9F2A47] text-[#F5ECE8]'
+                    : 'bg-[#1F171C] text-[#B8A5A8] hover:text-[#F5ECE8]'
+                }`}
+              >
+                <ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>ছবি</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMediaTab('video')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                  mediaTab === 'video'
+                    ? 'bg-[#9F2A47] text-[#F5ECE8]'
+                    : 'bg-[#1F171C] text-[#B8A5A8] hover:text-[#F5ECE8]'
+                }`}
+              >
+                <Video className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>ভিডিও</span>
+              </button>
             </div>
           )}
         </div>

@@ -32,10 +32,14 @@ const ASSET_MAP: Record<string, string> = {
   '/src/assets/images/cat_intimate_care_1797836257013.jpg': careImg,
 };
 
-export function resolveAssetImage(url: string | undefined, category?: ProductCategory): string {
+export function resolveAssetImage(url: string | undefined, category?: string): string {
   if (url && ASSET_MAP[url]) return ASSET_MAP[url];
-  if (url && /^https?:\/\//i.test(url)) return url;
-  if (category && CATEGORY_IMAGES[category]) return CATEGORY_IMAGES[category];
+  if (url && (/^https?:\/\//i.test(url) || url.startsWith('/api/media/') || url.startsWith('idb:') || url.startsWith('blob:') || url.startsWith('data:image/'))) {
+    return url;
+  }
+  if (category && Object.prototype.hasOwnProperty.call(CATEGORY_IMAGES, category)) {
+    return CATEGORY_IMAGES[category as ProductCategory];
+  }
   return heroVelvetImg;
 }
 

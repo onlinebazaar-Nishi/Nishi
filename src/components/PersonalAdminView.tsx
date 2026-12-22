@@ -2,12 +2,16 @@ import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Edit3,
+  Image as ImageIcon,
   Lock,
   LogOut,
   Plus,
   Save,
   Shield,
   Trash2,
+  Upload,
+  Video,
+  X,
 } from 'lucide-react';
 import type {
   AdminStatus,
@@ -31,6 +35,7 @@ import {
   updateAdminOrderStatus,
   updateAdminProduct,
   updateAdminSettings,
+  uploadAdminMedia,
 } from '../lib/api.ts';
 import {
   CATEGORY_ORDER,
@@ -40,6 +45,24 @@ import {
   formatPaymentMethod,
   normalizeStoreSettings,
 } from '../lib/format.ts';
+import {
+  formatFileSize,
+  MAX_MEDIA_SIZE_BYTES,
+  useResolvedMedia,
+} from '../lib/mediaStore.ts';
+
+function ProductThumb({ src, alt }: { src: string; alt: string }) {
+  const resolved = useResolvedMedia(src);
+  return resolved ? (
+    <img
+      src={resolved}
+      alt={alt}
+      className="w-12 h-12 rounded-lg object-cover shrink-0 bg-[var(--bg-subtle)]"
+    />
+  ) : (
+    <div className="w-12 h-12 rounded-lg shrink-0 bg-[var(--bg-subtle)]" />
+  );
+}
 
 interface PersonalAdminViewProps {
   mode: 'editing' | 'admin';
@@ -109,11 +132,20 @@ export function PersonalAdminView({
   const [prodTitle, setProdTitle] = useState('');
   const [prodSubtitle, setProdSubtitle] = useState('');
   const [prodDesc, setProdDesc] = useState('');
-  const [prodCategory, setProdCategory] = useState<ProductCategory>('condoms');
+  const [prodCategory, setProdCategory] = useState<string>('');
   const [prodPrice, setProdPrice] = useState('500');
   const [prodBadge, setProdBadge] = useState('');
   const [prodInStock, setProdInStock] = useState(true);
+  const [prodImage, setProdImage] = useState('');
+  const [prodVideo, setProdVideo] = useState('');
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadingVideo, setUploadingVideo] = useState(false);
+  const [videoProgress, setVideoProgress] = useState(0);
+  const [videoInfo, setVideoInfo] = useState('');
   const [savingProd, setSavingProd] = useState(false);
+
+  const previewImageUrl = useResolvedMedia(prodImage);
+  const previewVideoUrl = useResolvedMedia(prodVideo);
 
   useEffect(() => {
     const next = normalizeStoreSettings(settings);
@@ -237,10 +269,14 @@ export function PersonalAdminView({
     setProdTitle('');
     setProdSubtitle('');
     setProdDesc('');
-    setProdCategory('condoms');
+    setProdCategory('');
     setProdPrice('500');
     setProdBadge('');
     setProdInStock(true);
+    setProdImage('');
+    setProdVideo('');
+    setVideoProgress(0);
+    setVideoInfo('');
   };
 
   const startEditProduct = (product: Product) => {
@@ -248,24 +284,88 @@ export function PersonalAdminView({
     setProdTitle(product.title);
     setProdSubtitle(product.subtitle);
     setProdDesc(product.description);
-    setProdCategory(product.category);
+    setProdCategory(product.categoryLabel || product.category);
     setProdPrice(String(product.defaultPrice));
     setProdBadge(product.badge || '');
     setProdInStock(product.inStock);
+    setProdImage(product.image || '');
+    setProdVideo(product.video || '');
+    setVideoProgress(0);
+    setVideoInfo(product.video ? 'ভিডিও সংযুক্ত আছে' : '');
+  };
+
+  const handleImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      onToast('অনুগ্রহ করে গ্যালারি থেকে একটি ছবি নির্বাচন করুন');
+      return;
+    }
+    setUploadingImage(true);
+    try {
+      const uploaded = await uploadAdminMedia(file);
+      setProdImage(uploaded.url);
+      onToast('ছবি যুক্ত হয়েছে');
+    } catch (err) {
+      onToast((err as Error).message);
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  const handleVideoPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('video/')) {
+      onToast('অনুগ্রহ করে গ্যালারি থেকে একটি ভিডিও নির্বাচন করুন');
+      return;
+    }
+    if (file.size > MAX_MEDIA_SIZE_BYTES) {
+      onToast('ভিডিওর সাইজ সর্বোচ্চ ১০০ MB হতে পারবে');
+      return;
+    }
+    setUploadingVideo(true);
+    setVideoProgress(0);
+    setVideoInfo(`${file.name} (${formatFileSize(file.size)})`);
+    try {
+      const uploaded = await uploadAdminMedia(file, (pct) => setVideoProgress(pct));
+      setProdVideo(uploaded.url);
+      onToast('ভিডিও সফলভাবে যুক্ত হয়েছে');
+    } catch (err) {
+      setVideoInfo('');
+      setVideoProgress(0);
+      onToast((err as Error).message);
+    } finally {
+      setUploadingVideo(false);
+    }
   };
 
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (uploadingImage || uploadingVideo) {
+      onToast('ছবি/ভিডিও আপলোড শেষ হওয়া পর্যন্ত অপেক্ষা করুন');
+      return;
+    }
+    const catText = prodCategory.trim();
+    if (!catText) {
+      onToast('ক্যাটাগরির নাম লিখুন');
+      return;
+    }
     setSavingProd(true);
     try {
       const payload = {
         title: prodTitle,
         subtitle: prodSubtitle,
         description: prodDesc,
-        category: prodCategory,
+        category: catText,
+        categoryLabel: catText,
         price: Number(prodPrice),
         badge: prodBadge,
         inStock: prodInStock,
+        ...(prodImage ? { image: prodImage } : {}),
+        video: prodVideo || '',
       };
       if (editingId) {
         const updated = await updateAdminProduct(editingId, payload);
@@ -469,18 +569,6 @@ export function PersonalAdminView({
                   className="w-full max-w-xs px-3.5 py-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] outline-none focus:border-[var(--text-accent)]"
                 />
               </div>
-              <div>
-                <label className="block text-xs text-[var(--text-secondary)] mb-1">
-                  বায়ো (নিচে ও পেমেন্ট অপশনে দেখাবে)
-                </label>
-                <textarea
-                  rows={2}
-                  value={storeBio}
-                  onChange={(e) => setStoreBio(e.target.value)}
-                  placeholder="আপনার স্টোরের ছোট বায়ো লিখুন..."
-                  className="w-full px-3.5 py-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] outline-none focus:border-[var(--text-accent)] resize-none"
-                />
-              </div>
             </div>
             <button
               type="submit"
@@ -536,6 +624,18 @@ export function PersonalAdminView({
             <h3 className="text-base font-semibold text-[var(--text-primary)]">
               পেমেন্ট অপশন এডিট
             </h3>
+            <div>
+              <label className="block text-xs text-[var(--text-secondary)] mb-1">
+                পেমেন্ট অপশন ও স্টোরের বায়ো
+              </label>
+              <textarea
+                rows={2}
+                value={storeBio}
+                onChange={(e) => setStoreBio(e.target.value)}
+                placeholder="যেমন: আপনার ব্যক্তিগত সুরক্ষা, সম্মান ও স্বাচ্ছন্দ্য নিশ্চিত করাই আমাদের একমাত্র অঙ্গীকার।"
+                className="w-full px-3.5 py-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] outline-none focus:border-[var(--text-accent)] resize-none"
+              />
+            </div>
             <div className="space-y-4">
               {paymentMethods.map((method) => (
                 <div
@@ -712,17 +812,22 @@ export function PersonalAdminView({
                 placeholder="মূল্য (৳)"
                 className="px-3.5 py-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] tabular-nums outline-none focus:border-[var(--text-accent)]"
               />
-              <select
-                value={prodCategory}
-                onChange={(e) => setProdCategory(e.target.value as ProductCategory)}
-                className="px-3.5 py-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] outline-none focus:border-[var(--text-accent)]"
-              >
-                {CATEGORY_OPTIONS.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {categoryLabels[c.id]}
-                  </option>
-                ))}
-              </select>
+              <div>
+                <input
+                  type="text"
+                  required
+                  list="nishi-category-list"
+                  value={prodCategory}
+                  onChange={(e) => setProdCategory(e.target.value)}
+                  placeholder="ক্যাটাগরি লিখুন (যেমন: কন্ডোম)"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] outline-none focus:border-[var(--text-accent)]"
+                />
+                <datalist id="nishi-category-list">
+                  {CATEGORY_OPTIONS.map((c) => (
+                    <option key={c.id} value={categoryLabels[c.id]} />
+                  ))}
+                </datalist>
+              </div>
               <input
                 type="text"
                 value={prodBadge}
@@ -730,6 +835,116 @@ export function PersonalAdminView({
                 placeholder="ট্যাগ (ঐচ্ছিক, যেমন: নতুন)"
                 className="px-3.5 py-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] outline-none focus:border-[var(--text-accent)]"
               />
+            </div>
+
+            {/* Gallery Photo & Video Upload (up to 100 MB video) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="p-4 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)]">
+                    <ImageIcon className="w-4 h-4 text-[var(--text-accent)]" aria-hidden="true" />
+                    <span>পণ্যের ছবি (গ্যালারি থেকে)</span>
+                  </span>
+                  {prodImage && (
+                    <button
+                      type="button"
+                      onClick={() => setProdImage('')}
+                      className="text-xs text-[var(--text-muted)] hover:text-[#B83254] inline-flex items-center gap-1"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>সরান</span>
+                    </button>
+                  )}
+                </div>
+
+                <label className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] cursor-pointer transition-colors">
+                  <Upload className="w-3.5 h-3.5 text-[var(--text-accent)]" aria-hidden="true" />
+                  <span>{uploadingImage ? 'ছবি আপলোড হচ্ছে...' : 'গ্যালারি থেকে ছবি নির্বাচন'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleImagePick}
+                    disabled={uploadingImage}
+                    className="hidden"
+                  />
+                </label>
+
+                {previewImageUrl && (
+                  <img
+                    src={previewImageUrl}
+                    alt="নির্বাচিত ছবি"
+                    className="w-full h-36 rounded-lg object-cover border border-[var(--border-hairline)]"
+                  />
+                )}
+              </div>
+
+              <div className="p-4 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)]">
+                    <Video className="w-4 h-4 text-[var(--text-accent)]" aria-hidden="true" />
+                    <span>পণ্যের ভিডিও (সর্বোচ্চ ১০০ MB)</span>
+                  </span>
+                  {prodVideo && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProdVideo('');
+                        setVideoInfo('');
+                        setVideoProgress(0);
+                      }}
+                      className="text-xs text-[var(--text-muted)] hover:text-[#B83254] inline-flex items-center gap-1"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>সরান</span>
+                    </button>
+                  )}
+                </div>
+
+                <label className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] cursor-pointer transition-colors">
+                  <Upload className="w-3.5 h-3.5 text-[var(--text-accent)]" aria-hidden="true" />
+                  <span>
+                    {uploadingVideo
+                      ? `আপলোড হচ্ছে... ${videoProgress}%`
+                      : 'গ্যালারি থেকে ভিডিও নির্বাচন'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="video/*"
+                    onChange={handleVideoPick}
+                    disabled={uploadingVideo}
+                    className="hidden"
+                  />
+                </label>
+
+                {uploadingVideo && (
+                  <div className="space-y-1">
+                    <div className="w-full h-2 rounded-full bg-[var(--bg-subtle)] overflow-hidden">
+                      <div
+                        className="h-full bg-[#9F2A47] transition-all duration-200"
+                        style={{ width: `${videoProgress}%` }}
+                      />
+                    </div>
+                    {videoInfo && (
+                      <p className="text-[11px] text-[var(--text-muted)] truncate">{videoInfo}</p>
+                    )}
+                  </div>
+                )}
+
+                {!uploadingVideo && previewVideoUrl && (
+                  <div className="space-y-1.5">
+                    <video
+                      src={previewVideoUrl}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      className="w-full h-36 rounded-lg bg-black object-contain border border-[var(--border-hairline)]"
+                    />
+                    {videoInfo && (
+                      <p className="text-[11px] text-[var(--text-muted)] truncate">{videoInfo}</p>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
 
             <input
@@ -761,8 +976,8 @@ export function PersonalAdminView({
             <div>
               <button
                 type="submit"
-                disabled={savingProd}
-                className="inline-flex items-center gap-1.5 py-2.5 px-5 rounded-lg bg-[#9F2A47] hover:bg-[#B83254] text-xs font-medium text-[#F5ECE8] transition-colors"
+                disabled={savingProd || uploadingImage || uploadingVideo}
+                className="inline-flex items-center gap-1.5 py-2.5 px-5 rounded-lg bg-[#9F2A47] hover:bg-[#B83254] disabled:opacity-60 text-xs font-medium text-[#F5ECE8] transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>{savingProd ? 'সেভ হচ্ছে...' : editingId ? 'আপডেট করুন' : 'পণ্য যোগ করুন'}</span>
@@ -782,17 +997,17 @@ export function PersonalAdminView({
                   className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <img
-                      src={product.image}
-                      alt={product.title}
-                      className="w-12 h-12 rounded-lg object-cover shrink-0 bg-[var(--bg-subtle)]"
-                    />
+                    <ProductThumb src={product.image} alt={product.title} />
                     <div className="min-w-0">
-                      <p className="text-sm font-medium text-[var(--text-primary)] truncate">
-                        {product.title}
+                      <p className="text-sm font-medium text-[var(--text-primary)] truncate inline-flex items-center gap-1.5">
+                        <span className="truncate">{product.title}</span>
+                        {product.video && (
+                          <Video className="w-3.5 h-3.5 text-[var(--text-accent)] shrink-0" aria-label="ভিডিও যুক্ত" />
+                        )}
                       </p>
                       <p className="text-xs text-[var(--text-muted)] tabular-nums">
-                        {categoryLabels[product.category]} · {formatBDT(product.defaultPrice)}
+                        {product.categoryLabel || categoryLabels[product.category as ProductCategory] || product.category}{' '}
+                        · {formatBDT(product.defaultPrice)}
                       </p>
                     </div>
                   </div>

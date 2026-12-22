@@ -37,7 +37,6 @@ import {
 } from './lib/api.ts';
 import { auth, clearSyncedUid, syncGoogleUserProfile } from './lib/firebase.ts';
 import {
-  CATEGORY_ORDER,
   HERO_IMAGE,
   normalizeStoreSettings,
 } from './lib/format.ts';
@@ -294,8 +293,14 @@ export default function App() {
 
   const normalizedSettings = normalizeStoreSettings(storeSettings);
   const categoryLabels = normalizedSettings.categoryLabels;
-  const getCategoryLabel = (cat: 'all' | ProductCategory) =>
-    lang === 'bn' ? categoryLabels[cat] : copy.categories[cat];
+  const getCategoryLabel = (cat: string, fallbackLabel?: string) => {
+    if (cat === 'all') return lang === 'bn' ? categoryLabels.all : copy.categories.all;
+    if (Object.prototype.hasOwnProperty.call(categoryLabels, cat)) {
+      const known = cat as ProductCategory;
+      return lang === 'bn' ? categoryLabels[known] : copy.categories[known];
+    }
+    return fallbackLabel || cat;
+  };
 
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] transition-colors duration-200">
@@ -415,17 +420,17 @@ export default function App() {
           <main
             className={`relative z-10 flex-1 w-full ${
               activeView === 'home'
-                ? 'min-h-0 flex flex-col justify-start gap-6 sm:gap-7 overflow-y-auto px-7 sm:px-12 pt-5 sm:pt-7 pb-8'
-                : 'max-w-6xl mx-auto px-4 sm:px-8 lg:px-10 pt-4 sm:pt-5 pb-24'
+                ? 'min-h-0 flex flex-col justify-start gap-8 sm:gap-10 overflow-y-auto px-7 sm:px-12 pt-6 sm:pt-8 pb-10'
+                : 'max-w-6xl mx-auto px-4 sm:px-8 lg:px-10 pt-5 sm:pt-6 pb-26'
             }`}
           >
             {activeView === 'home' && (
               <>
-                <section className="shrink-0 max-w-2xl space-y-4">
-                  <h1 className="font-editorial text-4xl sm:text-5xl font-semibold text-[#F5ECE8] leading-[1.15]">
+                <section className="shrink-0 max-w-2xl space-y-5">
+                  <h1 className="font-editorial text-4xl sm:text-5xl font-semibold text-[#F5ECE8] leading-[1.2]">
                     {lang === 'bn' ? storeSettings.heroTitle || copy.heroTitle : copy.heroTitle}
                   </h1>
-                  <p className="text-sm sm:text-base text-[#E4D7D3] leading-relaxed max-w-xl">
+                  <p className="text-sm sm:text-base text-[#E4D7D3] leading-loose max-w-xl">
                     {lang === 'bn'
                       ? storeSettings.heroSubtitle || copy.heroSubtitle
                       : copy.heroSubtitle}
@@ -446,7 +451,7 @@ export default function App() {
                 </section>
 
                 {products[0] && (
-                  <section className="shrink-0 space-y-3">
+                  <section className="shrink-0 space-y-4">
                     <h2 className="font-editorial text-3xl sm:text-4xl font-semibold text-[#F5ECE8] leading-tight">
                       {copy.featuredTitle}
                     </h2>
@@ -466,47 +471,17 @@ export default function App() {
                   </section>
                 )}
 
-                <section className="shrink-0 max-w-2xl pt-2 pb-6 space-y-2 border-t border-[#F5ECE8]/12">
-                  <h3 className="font-editorial text-2xl sm:text-3xl font-semibold text-[#F5ECE8] leading-snug">
-                    {copy.homeMissionTitle}
-                  </h3>
-                  <p className="text-sm sm:text-base text-[#E4D7D3] leading-relaxed">
-                    {copy.homeMissionBody}
-                  </p>
-                </section>
               </>
             )}
 
           {(activeView === 'shop' || activeView === 'wishlist') && (
-            <div className="space-y-5">
+            <div className="space-y-8">
               {activeView === 'wishlist' && (
                 <div>
                   <p className="text-xs text-[var(--text-accent)] mb-1">{copy.wishlistEyebrow}</p>
                   <h2 className="font-editorial text-3xl sm:text-4xl font-semibold text-[var(--text-primary)]">
                     {copy.wishlistTitle}
                   </h2>
-                </div>
-              )}
-
-              {activeView === 'shop' && (
-                <div className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                  {CATEGORY_ORDER.map((catId) => {
-                    const active = selectedCategory === catId;
-                    return (
-                      <button
-                        key={catId}
-                        type="button"
-                        onClick={() => setSelectedCategory(catId)}
-                        className={`px-4 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                          active
-                            ? 'bg-[#9F2A47] text-[#F5ECE8]'
-                            : 'bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
-                        }`}
-                      >
-                        {getCategoryLabel(catId)}
-                      </button>
-                    );
-                  })}
                 </div>
               )}
 
@@ -533,12 +508,12 @@ export default function App() {
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                <div className="grid grid-cols-4 gap-x-3 gap-y-6 sm:gap-x-5 sm:gap-y-8">
                   {filteredProducts.map((product) => (
                     <ProductCard
                       key={product.id}
                       product={product}
-                      categoryLabel={getCategoryLabel(product.category)}
+                      categoryLabel={getCategoryLabel(product.category, product.categoryLabel)}
                       isWishlisted={wishlist.includes(product.id)}
                       lang={lang}
                       onSelect={setSelectedProduct}
@@ -585,14 +560,6 @@ export default function App() {
             />
           )}
         </main>
-
-          {activeView !== 'home' && normalizedSettings.storeBio && (
-            <footer className="mt-2 px-4 sm:px-8 lg:px-10 pt-4 pb-22 border-t border-[var(--border-hairline)] text-xs text-[var(--text-secondary)]">
-              <div className="max-w-6xl mx-auto text-center">
-                <p className="leading-relaxed">{normalizedSettings.storeBio}</p>
-              </div>
-            </footer>
-          )}
         </div>
       </div>
 
@@ -691,7 +658,7 @@ export default function App() {
       {selectedProduct && (
         <ProductDetailModal
           product={selectedProduct}
-          categoryLabel={getCategoryLabel(selectedProduct.category)}
+          categoryLabel={getCategoryLabel(selectedProduct.category, selectedProduct.categoryLabel)}
           isWishlisted={wishlist.includes(selectedProduct.id)}
           onClose={() => setSelectedProduct(null)}
           onOrderNow={startDirectOrder}

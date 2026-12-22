@@ -24,7 +24,90 @@ const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
 const ROOT_DIR = path.resolve(process.cwd());
 const DATA_DIR = path.resolve(ROOT_DIR, 'data');
+const UPLOADS_DIR = path.resolve(DATA_DIR, 'uploads');
 const STORE_FILE = path.resolve(DATA_DIR, 'store.json');
+
+const MAX_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB
+const ALLOWED_UPLOAD_TYPES: Record<string, { ext: string; mediaType: 'image' | 'video' }> = {
+  'image/jpeg': { ext: '.jpg', mediaType: 'image' },
+  'image/jpg': { ext: '.jpg', mediaType: 'image' },
+  'image/png': { ext: '.png', mediaType: 'image' },
+  'image/webp': { ext: '.webp', mediaType: 'image' },
+  'image/gif': { ext: '.gif', mediaType: 'image' },
+  'video/mp4': { ext: '.mp4', mediaType: 'video' },
+  'video/webm': { ext: '.webm', mediaType: 'video' },
+  'video/quicktime': { ext: '.mov', mediaType: 'video' },
+  'video/x-matroska': { ext: '.mkv', mediaType: 'video' },
+  'video/3gpp': { ext: '.3gp', mediaType: 'video' },
+  'video/ogg': { ext: '.ogv', mediaType: 'video' },
+};
+const EXT_TO_MIME: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.mkv': 'video/x-matroska',
+  '.3gp': 'video/3gpp',
+  '.ogv': 'video/ogg',
+};
+
+function ensureUploadsDir(): void {
+  if (!fs.existsSync(UPLOADS_DIR)) {
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+  }
+}
+
+function sanitizeMediaUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^\/api\/media\/[a-zA-Z0-9._-]+$/.test(trimmed)) return trimmed;
+  if (/^idb:[a-zA-Z0-9_-]+$/.test(trimmed)) return trimmed;
+  if (/^https?:\/\//i.test(trimmed) && trimmed.length <= 600) return trimmed;
+  return '';
+}
+
+function resolveCategoryInfo(rawCategory: unknown, rawLabel?: unknown): {
+  category: string;
+  categoryLabel: string;
+  defaultImage: string;
+} {
+  const input = sanitizeText(rawCategory, 60);
+  const customLabel = sanitizeText(rawLabel, 60);
+  const lower = input.toLowerCase();
+  const knownKeys = Object.keys(CATEGORY_LABELS) as ProductCategory[];
+
+  if (knownKeys.includes(lower as ProductCategory)) {
+    const key = lower as ProductCategory;
+    return {
+      category: key,
+      categoryLabel: customLabel || store.settings.categoryLabels?.[key] || CATEGORY_LABELS[key],
+      defaultImage: CATEGORY_DEFAULT_IMAGES[key],
+    };
+  }
+
+  for (const key of knownKeys) {
+    const configured = store.settings.categoryLabels?.[key]?.trim().toLowerCase();
+    if (configured && configured === lower) {
+      return {
+        category: key,
+        categoryLabel: customLabel || input,
+        defaultImage: CATEGORY_DEFAULT_IMAGES[key],
+      };
+    }
+  }
+
+  const label = customLabel || input || 'অন্যান্য';
+  return {
+    category: label,
+    categoryLabel: label,
+    defaultImage: CATEGORY_DEFAULT_IMAGES.care,
+  };
+}
 
 // Session signing secret (read from env with CSPRNG in-memory fallback)
 const SESSION_SECRET = process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
@@ -1015,20 +1098,153 @@ app.patch('/api/admin/settings', requireAdmin, (req, res) => {
   res.json({ settings: store.settings });
 });
 
+app.post('/api/admin/upload', requireAdmin, (req, res) => {
+  ensureUploadsDir();
+  const rawContentType = String(req.headers['content-type'] || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  const typeMeta = ALLOWED_UPLOAD_TYPES[rawContentType];
+  if (!typeMeta) {
+    res.status(400).json({ error: 'শুধুমাত্র ছবি (JPG/PNG/WebP) বা ভিডিও (MP4/WebM/MOV) আপলোড করুন।' });
+    return;
+  }
+
+  const contentLength = Number(req.headers['content-length'] || 0);
+  if (contentLength > MAX_UPLOAD_BYTES) {
+    res.status(413).json({ error: 'ফাইলের সাইজ সর্বোচ্চ ১০০ MB হতে পারবে।' });
+    return;
+  }
+
+  const filename = `${typeMeta.mediaType}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}${typeMeta.ext}`;
+  const targetPath = path.resolve(UPLOADS_DIR, filename);
+  const writeStream = fs.createWriteStream(targetPath);
+
+  let received = 0;
+  let aborted = false;
+
+  const cleanup = () => {
+    try {
+      if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+    } catch {
+      // Ignore cleanup error
+    }
+  };
+
+  req.on('data', (chunk: Buffer) => {
+    if (aborted) return;
+    received += chunk.length;
+    if (received > MAX_UPLOAD_BYTES) {
+      aborted = true;
+      writeStream.destroy();
+      cleanup();
+      res.status(413).json({ error: 'ফাইলের সাইজ সর্বোচ্চ ১০০ MB হতে পারবে।' });
+      req.destroy();
+      return;
+    }
+    if (!writeStream.write(chunk)) {
+      req.pause();
+      writeStream.once('drain', () => req.resume());
+    }
+  });
+
+  req.on('end', () => {
+    if (aborted) return;
+    if (received === 0) {
+      writeStream.destroy();
+      cleanup();
+      res.status(400).json({ error: 'খালি ফাইল আপলোড করা যাবে না।' });
+      return;
+    }
+    writeStream.end(() => {
+      res.status(201).json({
+        url: `/api/media/${filename}`,
+        mediaType: typeMeta.mediaType,
+        mimeType: rawContentType,
+        size: received,
+      });
+    });
+  });
+
+  req.on('error', () => {
+    if (aborted) return;
+    aborted = true;
+    writeStream.destroy();
+    cleanup();
+    res.status(500).json({ error: 'ফাইল আপলোডে সমস্যা হয়েছে।' });
+  });
+
+  writeStream.on('error', () => {
+    if (aborted) return;
+    aborted = true;
+    cleanup();
+    res.status(500).json({ error: 'ফাইল সংরক্ষণে সমস্যা হয়েছে।' });
+  });
+});
+
+app.get('/api/media/:filename', (req, res) => {
+  const filename = String(req.params.filename || '');
+  if (!/^[a-zA-Z0-9._-]+$/.test(filename)) {
+    res.status(400).json({ error: 'অবৈধ ফাইল নাম।' });
+    return;
+  }
+  const filePath = path.resolve(UPLOADS_DIR, filename);
+  if (!filePath.startsWith(UPLOADS_DIR + path.sep) || !fs.existsSync(filePath)) {
+    res.status(404).json({ error: 'ফাইলটি পাওয়া যায়নি।' });
+    return;
+  }
+
+  const stat = fs.statSync(filePath);
+  const ext = path.extname(filename).toLowerCase();
+  const contentType = EXT_TO_MIME[ext] || 'application/octet-stream';
+  const total = stat.size;
+  const range = req.headers.range;
+
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+
+  if (range) {
+    const match = /bytes=(\d+)-(\d*)/.exec(range);
+    if (!match) {
+      res.status(416).end();
+      return;
+    }
+    const start = Number(match[1]);
+    const end = match[2] ? Math.min(Number(match[2]), total - 1) : total - 1;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= total) {
+      res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+      return;
+    }
+    res.status(206);
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+    res.setHeader('Content-Length', String(end - start + 1));
+    res.setHeader('Content-Type', contentType);
+    fs.createReadStream(filePath, { start, end }).pipe(res);
+    return;
+  }
+
+  res.setHeader('Content-Length', String(total));
+  res.setHeader('Content-Type', contentType);
+  fs.createReadStream(filePath).pipe(res);
+});
+
 app.post('/api/admin/products', requireAdmin, (req, res) => {
   const title = sanitizeText(req.body?.title, 80);
   const subtitle = sanitizeText(req.body?.subtitle, 120);
   const description = sanitizeText(req.body?.description, 500);
-  const categoryRaw = sanitizeText(req.body?.category, 20);
   const badge = sanitizeText(req.body?.badge, 24);
   const price = Math.round(Number(req.body?.price));
   const inStock = req.body?.inStock !== false;
+  const imageUrl = sanitizeMediaUrl(req.body?.image);
+  const videoUrl = sanitizeMediaUrl(req.body?.video);
 
-  if (!Object.keys(CATEGORY_LABELS).includes(categoryRaw)) {
-    res.status(400).json({ error: 'সঠিক ক্যাটাগরি নির্বাচন করুন।' });
+  const catRaw = sanitizeText(req.body?.category, 60);
+  if (catRaw.length < 1) {
+    res.status(400).json({ error: 'ক্যাটাগরির নাম লিখুন।' });
     return;
   }
-  const category = categoryRaw as ProductCategory;
+  const catInfo = resolveCategoryInfo(catRaw, req.body?.categoryLabel);
+
   if (title.length < 2 || !Number.isFinite(price) || price < 1 || price > 500000) {
     res.status(400).json({ error: 'পণ্যের নাম ও সঠিক মূল্য দিন।' });
     return;
@@ -1038,17 +1254,18 @@ app.post('/api/admin/products', requireAdmin, (req, res) => {
     id: `prod-${crypto.randomBytes(5).toString('hex')}`,
     slug: `item-${Date.now()}`,
     title,
-    subtitle: subtitle || CATEGORY_LABELS[category],
-    category,
-    categoryLabel: CATEGORY_LABELS[category],
+    subtitle: subtitle || catInfo.categoryLabel,
+    category: catInfo.category,
+    categoryLabel: catInfo.categoryLabel,
     description: description || subtitle || title,
     highlights: ['১০০% আনব্র্যান্ডেড গোপনীয় ডেলিভারি', 'গুণগত মান যাচাইকৃত'],
     safetyNote: 'ঠান্ডা ও শুষ্ক স্থানে সংরক্ষণ করুন।',
-    image: CATEGORY_DEFAULT_IMAGES[category],
+    image: imageUrl || catInfo.defaultImage,
+    video: videoUrl || undefined,
     badge: badge || undefined,
     inStock,
     defaultPrice: price,
-    materialNote: CATEGORY_LABELS[category],
+    materialNote: catInfo.categoryLabel,
     variants: [{ id: 'v-default', label: 'স্ট্যান্ডার্ড প্যাক', price }],
   };
 
@@ -1078,10 +1295,21 @@ app.patch('/api/admin/products/:id', requireAdmin, (req, res) => {
     const badge = sanitizeText(req.body.badge, 24);
     product.badge = badge || undefined;
   }
-  if (typeof req.body?.category === 'string' && Object.keys(CATEGORY_LABELS).includes(req.body.category)) {
-    const cat = req.body.category as ProductCategory;
-    product.category = cat;
-    product.categoryLabel = CATEGORY_LABELS[cat];
+  if (typeof req.body?.category === 'string' && sanitizeText(req.body.category, 60).length > 0) {
+    const catInfo = resolveCategoryInfo(req.body.category, req.body?.categoryLabel);
+    product.category = catInfo.category;
+    product.categoryLabel = catInfo.categoryLabel;
+    product.materialNote = catInfo.categoryLabel;
+  }
+  if (typeof req.body?.image === 'string') {
+    const safeImg = sanitizeMediaUrl(req.body.image);
+    if (safeImg) product.image = safeImg;
+  }
+  if (req.body?.video === '' || req.body?.video === null) {
+    product.video = undefined;
+  } else if (typeof req.body?.video === 'string') {
+    const safeVid = sanitizeMediaUrl(req.body.video);
+    if (safeVid) product.video = safeVid;
   }
   if (typeof req.body?.inStock === 'boolean') {
     product.inStock = req.body.inStock;
