@@ -48,12 +48,13 @@ interface PersonalAdminViewProps {
   onModeChange: (mode: 'editing' | 'admin') => void;
   onSettingsUpdated: (settings: StoreSettings) => void;
   onProductsChanged: (products: Product[]) => void;
+  onOrdersSynced?: (orderId: string, status: OrderStatus | 'DELETED') => void;
   onToast: (msg: string) => void;
 }
 
 const ORDER_STATUS_OPTIONS: Array<{ value: OrderStatus; label: string }> = [
-  { value: 'pending_verification', label: 'পেমেন্ট যাচাই চলছে' },
-  { value: 'confirmed', label: 'নিশ্চিত হয়েছে' },
+  { value: 'pending_verification', label: 'পেন্ডিং' },
+  { value: 'confirmed', label: 'কনফার্মড' },
   { value: 'discreetly_shipped', label: 'গোপনীয় ডেলিভারিতে রয়েছে' },
   { value: 'delivered', label: 'ডেলিভারি সম্পন্ন' },
   { value: 'cancelled', label: 'বাতিল করা হয়েছে' },
@@ -74,6 +75,7 @@ export function PersonalAdminView({
   onModeChange,
   onSettingsUpdated,
   onProductsChanged,
+  onOrdersSynced,
   onToast,
 }: PersonalAdminViewProps) {
   const [status, setStatus] = useState<AdminStatus | null>(null);
@@ -99,6 +101,7 @@ export function PersonalAdminView({
   const [dhakaFee, setDhakaFee] = useState(String(normalized.deliveryFees.dhaka));
   const [outsideFee, setOutsideFee] = useState(String(normalized.deliveryFees.outside_dhaka));
   const [freeThreshold, setFreeThreshold] = useState(String(normalized.freeDeliveryThreshold));
+  const [storeBio, setStoreBio] = useState(normalized.storeBio);
   const [savingSettings, setSavingSettings] = useState(false);
 
   // New / Edit product form
@@ -122,6 +125,7 @@ export function PersonalAdminView({
     setDhakaFee(String(next.deliveryFees.dhaka));
     setOutsideFee(String(next.deliveryFees.outside_dhaka));
     setFreeThreshold(String(next.freeDeliveryThreshold));
+    setStoreBio(next.storeBio);
   }, [settings]);
 
   const loadStatusAndData = async () => {
@@ -190,6 +194,7 @@ export function PersonalAdminView({
           outside_dhaka: Math.max(0, Math.round(Number(outsideFee) || 0)),
         },
         freeDeliveryThreshold: Math.max(0, Math.round(Number(freeThreshold) || 0)),
+        storeBio,
       });
       onSettingsUpdated(updated);
       onToast(successMsg);
@@ -295,6 +300,7 @@ export function PersonalAdminView({
     try {
       const updated = await updateAdminOrderStatus(orderId, newStatus);
       setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+      onOrdersSynced?.(updated.id, updated.status);
       onToast(newStatus === 'confirmed' ? 'অর্ডার কনফার্ম করা হয়েছে' : 'অর্ডারের অবস্থা আপডেট হয়েছে');
     } catch (err) {
       onToast((err as Error).message);
@@ -308,6 +314,7 @@ export function PersonalAdminView({
     try {
       await deleteAdminOrder(orderId);
       setOrders((prev) => prev.filter((o) => o.id !== orderId));
+      onOrdersSynced?.(orderId, 'DELETED');
       setConfirmDeleteOrderId(null);
       onToast('অর্ডার ডিলিট করা হয়েছে');
     } catch (err) {
@@ -460,6 +467,18 @@ export function PersonalAdminView({
                   value={heroCta}
                   onChange={(e) => setHeroCta(e.target.value)}
                   className="w-full max-w-xs px-3.5 py-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] outline-none focus:border-[var(--text-accent)]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-[var(--text-secondary)] mb-1">
+                  বায়ো (নিচে ও পেমেন্ট অপশনে দেখাবে)
+                </label>
+                <textarea
+                  rows={2}
+                  value={storeBio}
+                  onChange={(e) => setStoreBio(e.target.value)}
+                  placeholder="আপনার স্টোরের ছোট বায়ো লিখুন..."
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] outline-none focus:border-[var(--text-accent)] resize-none"
                 />
               </div>
             </div>

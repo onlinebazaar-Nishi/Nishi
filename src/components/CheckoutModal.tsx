@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   CheckCircle2,
   Copy,
+  Download,
   Lock,
   Minus,
   PackageCheck,
@@ -19,6 +20,7 @@ import type {
   StoreSettings,
 } from '../../shared/types.ts';
 import { createOrder } from '../lib/api.ts';
+import { downloadOrderChallan } from '../lib/challan.ts';
 import { formatBDT, normalizeStoreSettings } from '../lib/format.ts';
 
 export interface DirectOrderItem {
@@ -70,6 +72,17 @@ export function CheckoutModal({
   const [error, setError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
+  const [downloadingChallan, setDownloadingChallan] = useState(false);
+
+  const handleDownloadChallan = async () => {
+    if (!confirmedOrder) return;
+    setDownloadingChallan(true);
+    try {
+      await downloadOrderChallan(confirmedOrder, normalizedSettings.storeBio);
+    } finally {
+      setDownloadingChallan(false);
+    }
+  };
 
   const activePayment =
     paymentOptions.find((p) => p.id === paymentMethod) || paymentOptions[0];
@@ -195,13 +208,24 @@ export function CheckoutModal({
               ডেলিভারি বক্সের বাইরে কোনো পণ্যের নাম বা দোকানের লোগো থাকবে না।
             </p>
 
-            <button
-              type="button"
-              onClick={onClose}
-              className="py-2.5 px-8 rounded-lg bg-[#9F2A47] hover:bg-[#B83254] text-sm font-medium text-[#F5ECE8] transition-colors"
-            >
-              সম্পন্ন করুন
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+              <button
+                type="button"
+                disabled={downloadingChallan}
+                onClick={handleDownloadChallan}
+                className="inline-flex items-center gap-2 py-2.5 px-6 rounded-lg bg-[#1F171C] hover:bg-[#2A1F26] border border-[#D8B898]/40 text-sm font-medium text-[#D8B898] disabled:opacity-60 transition-colors"
+              >
+                <Download className="w-4 h-4" aria-hidden="true" />
+                <span>{downloadingChallan ? 'চালান তৈরি হচ্ছে...' : 'চালান ডাউনলোড করুন'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="py-2.5 px-8 rounded-lg bg-[#9F2A47] hover:bg-[#B83254] text-sm font-medium text-[#F5ECE8] transition-colors"
+              >
+                সম্পন্ন করুন
+              </button>
+            </div>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-6">
@@ -401,6 +425,12 @@ export function CheckoutModal({
                 <Lock className="w-4 h-4 text-[#D8B898]" aria-hidden="true" />
                 <span>২. পেমেন্ট নির্বাচন (বিকাশ, নগদ ও রকেট)</span>
               </div>
+
+              {normalizedSettings.storeBio && (
+                <p className="text-xs text-[#D8B898]/90 bg-[#120C10] border border-[#F4E4E0]/8 rounded-xl px-4 py-3 leading-relaxed">
+                  {normalizedSettings.storeBio}
+                </p>
+              )}
 
               <div
                 className={`grid gap-3 ${

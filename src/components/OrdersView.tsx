@@ -1,5 +1,7 @@
-import { Package, ShieldCheck } from 'lucide-react';
+import { useState } from 'react';
+import { Download, Package, ShieldCheck } from 'lucide-react';
 import type { CustomerProfile, Order } from '../../shared/types.ts';
+import { downloadOrderChallan } from '../lib/challan.ts';
 import {
   formatBDT,
   formatDateBn,
@@ -11,6 +13,7 @@ interface OrdersViewProps {
   user: CustomerProfile | null;
   orders: Order[];
   loading: boolean;
+  storeBio?: string;
   onOpenAuth: () => void;
   onGoShop: () => void;
 }
@@ -19,9 +22,20 @@ export function OrdersView({
   user,
   orders,
   loading,
+  storeBio,
   onOpenAuth,
   onGoShop,
 }: OrdersViewProps) {
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
+  const handleDownload = async (order: Order) => {
+    setDownloadingId(order.id);
+    try {
+      await downloadOrderChallan(order, storeBio);
+    } finally {
+      setDownloadingId(null);
+    }
+  };
   if (!user) {
     return (
       <section className="max-w-xl mx-auto py-16 text-center space-y-4">
@@ -46,7 +60,6 @@ export function OrdersView({
   return (
     <section className="space-y-6">
       <div>
-        <p className="text-xs text-[var(--text-accent)] mb-1">গোপনীয় ড্যাশবোর্ড · {user.maskedEmail}</p>
         <h2 className="font-editorial text-3xl font-semibold text-[var(--text-primary)]">আমার অর্ডারসমূহ</h2>
       </div>
 
@@ -114,6 +127,21 @@ export function OrdersView({
                       <span className="tabular-nums text-[var(--text-secondary)]">{formatBDT(item.lineTotal)}</span>
                     </div>
                   ))}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[var(--border-hairline)]">
+                  <span className={`text-xs font-medium ${statusMeta.tone}`}>
+                    অবস্থা: {statusMeta.label}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={downloadingId === order.id}
+                    onClick={() => handleDownload(order)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#9F2A47] hover:bg-[#B83254] disabled:opacity-60 text-xs font-medium text-[#F5ECE8] transition-colors whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{downloadingId === order.id ? 'তৈরি হচ্ছে...' : 'চালান ডাউনলোড'}</span>
+                  </button>
                 </div>
               </div>
             );

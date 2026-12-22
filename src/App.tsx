@@ -160,7 +160,7 @@ export default function App() {
         showToast('অর্ডার ইতিহাস লোড করা যায়নি।');
       })
       .finally(() => setLoadingOrders(false));
-  }, [user]);
+  }, [user, activeView]);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
@@ -556,6 +556,7 @@ export default function App() {
               user={user}
               orders={orders}
               loading={loadingOrders}
+              storeBio={normalizedSettings.storeBio}
               onOpenAuth={() => setIsAuthOpen(true)}
               onGoShop={() => {
                 setSelectedCategory('all');
@@ -573,10 +574,25 @@ export default function App() {
               }
               onSettingsUpdated={setStoreSettings}
               onProductsChanged={setProducts}
+              onOrdersSynced={(orderId, nextStatus) => {
+                setOrders((prev) =>
+                  nextStatus === 'DELETED'
+                    ? prev.filter((o) => o.id !== orderId)
+                    : prev.map((o) => (o.id === orderId ? { ...o, status: nextStatus } : o))
+                );
+              }}
               onToast={showToast}
             />
           )}
         </main>
+
+          {activeView !== 'home' && normalizedSettings.storeBio && (
+            <footer className="mt-2 px-4 sm:px-8 lg:px-10 pt-4 pb-22 border-t border-[var(--border-hairline)] text-xs text-[var(--text-secondary)]">
+              <div className="max-w-6xl mx-auto text-center">
+                <p className="leading-relaxed">{normalizedSettings.storeBio}</p>
+              </div>
+            </footer>
+          )}
         </div>
       </div>
 

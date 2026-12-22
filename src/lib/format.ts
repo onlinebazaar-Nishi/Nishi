@@ -84,6 +84,9 @@ export const DEFAULT_PAYMENT_METHODS: EditablePaymentMethod[] = [
   },
 ];
 
+export const DEFAULT_STORE_BIO =
+  'আপনার ব্যক্তিগত সুরক্ষা, সম্মান ও স্বাচ্ছন্দ্য নিশ্চিত করাই আমাদের একমাত্র অঙ্গীকার।';
+
 export function normalizeStoreSettings(input?: Partial<StoreSettings> | null): Required<StoreSettings> {
   const labels: CategoryLabelMap = {
     all: input?.categoryLabels?.all?.trim() || DEFAULT_CATEGORY_LABELS.all,
@@ -133,6 +136,7 @@ export function normalizeStoreSettings(input?: Partial<StoreSettings> | null): R
     paymentMethods,
     deliveryFees: { dhaka: dhakaFee, outside_dhaka: outsideFee },
     freeDeliveryThreshold: freeThreshold,
+    storeBio: typeof input?.storeBio === 'string' ? input.storeBio.trim() : DEFAULT_STORE_BIO,
   };
 }
 
@@ -182,13 +186,13 @@ export function formatBDT(amount: number): string {
 export function formatOrderStatus(status: OrderStatus): { label: string; tone: string } {
   switch (status) {
     case 'pending_verification':
-      return { label: 'পেমেন্ট যাচাই চলছে', tone: 'text-[#8C5B19] dark:text-[#D8B898]' };
+      return { label: 'পেন্ডিং', tone: 'text-[#F3C88B]' };
     case 'confirmed':
-      return { label: 'নিশ্চিত হয়েছে', tone: 'text-[#8C213C] dark:text-[#E8C8D2]' };
+      return { label: 'কনফার্মড', tone: 'text-[#8FD4B6]' };
     case 'discreetly_shipped':
-      return { label: 'গোপনীয় ডেলিভারিতে রয়েছে', tone: 'text-[#1F6A52] dark:text-[#A7D5C4]' };
+      return { label: 'গোপনীয় ডেলিভারিতে রয়েছে', tone: 'text-[#A7D5C4]' };
     case 'delivered':
-      return { label: 'ডেলিভারি সম্পন্ন', tone: 'text-[#1F6A52] dark:text-[#A7D5C4]' };
+      return { label: 'ডেলিভারি সম্পন্ন', tone: 'text-[#8FD4B6]' };
     case 'cancelled':
       return { label: 'বাতিল করা হয়েছে', tone: 'text-[var(--text-muted)]' };
   }

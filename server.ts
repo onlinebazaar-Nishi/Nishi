@@ -374,6 +374,7 @@ const DEFAULT_SETTINGS: StoreSettings = {
   paymentMethods: DEFAULT_PAYMENT_METHODS.map((m) => ({ ...m })),
   deliveryFees: { ...DELIVERY_FEES },
   freeDeliveryThreshold: FREE_DELIVERY_THRESHOLD,
+  storeBio: 'আপনার ব্যক্তিগত সুরক্ষা, সম্মান ও স্বাচ্ছন্দ্য নিশ্চিত করাই আমাদের একমাত্র অঙ্গীকার।',
 };
 
 function mergeStoreSettings(input?: Partial<StoreSettings> | null): StoreSettings {
@@ -419,6 +420,8 @@ function mergeStoreSettings(input?: Partial<StoreSettings> | null): StoreSetting
       Number.isFinite(input.freeDeliveryThreshold)
         ? Math.max(0, Math.round(input.freeDeliveryThreshold))
         : FREE_DELIVERY_THRESHOLD,
+    storeBio:
+      typeof input?.storeBio === 'string' ? input.storeBio.trim() : DEFAULT_SETTINGS.storeBio,
   };
 }
 
@@ -993,6 +996,11 @@ app.patch('/api/admin/settings', requireAdmin, (req, res) => {
       ? Math.min(100000, Math.max(0, Math.round(Number(rawFree))))
       : current.freeDeliveryThreshold!;
 
+  const storeBio =
+    typeof req.body?.storeBio === 'string'
+      ? sanitizeText(req.body.storeBio, 320)
+      : current.storeBio || '';
+
   store.settings = {
     heroTitle,
     heroSubtitle,
@@ -1001,6 +1009,7 @@ app.patch('/api/admin/settings', requireAdmin, (req, res) => {
     paymentMethods: nextPayments,
     deliveryFees: { dhaka: dhakaFee, outside_dhaka: outsideFee },
     freeDeliveryThreshold: freeThreshold,
+    storeBio,
   };
   saveStore(store);
   res.json({ settings: store.settings });

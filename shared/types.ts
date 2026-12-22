@@ -117,6 +117,7 @@ export interface StoreSettings {
     outside_dhaka: number;
   };
   freeDeliveryThreshold?: number;
+  storeBio?: string;
 }
 
 export interface AdminStatus {
