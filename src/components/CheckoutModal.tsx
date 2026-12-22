@@ -6,7 +6,6 @@ import {
   Minus,
   PackageCheck,
   Plus,
-  ShieldCheck,
   X,
 } from 'lucide-react';
 import type {
@@ -207,10 +206,6 @@ export function CheckoutModal({
         ) : (
           <form onSubmit={handleSubmit} className="space-y-6">
             <div>
-              <div className="flex items-center gap-2 text-xs text-[#D8B898] mb-1.5">
-                <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>যাচাইকৃত অ্যাকাউন্ট · {user.maskedEmail}</span>
-              </div>
               <h2
                 id="checkout-title"
                 className="font-editorial text-2xl sm:text-3xl font-semibold text-[#F5ECE8]"

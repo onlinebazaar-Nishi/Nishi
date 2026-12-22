@@ -676,9 +676,22 @@ function getSmtpCreds() {
   return { host, port, user, pass, from };
 }
 
+let lastFailedSmtpFingerprint: string | null = null;
+
+function getSmtpFingerprint(): string {
+  const { host, port, user, pass } = getSmtpCreds();
+  return `${host}:${port}:${user}:${pass.length}:${crypto.createHash('sha256').update(pass).digest('hex').slice(0, 8)}`;
+}
+
 function isSmtpConfigured(): boolean {
-  const { user, pass } = getSmtpCreds();
-  return Boolean(user && pass);
+  const { host, user, pass } = getSmtpCreds();
+  if (!user || !pass) return false;
+  if (host.toLowerCase() === 'smtp.gmail.com') {
+    if (!user.includes('@') || !/^[a-zA-Z0-9]{16}$/.test(pass)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function createMailer() {
@@ -704,12 +717,12 @@ async function sendOtpEmail(toEmail: string, otpCode: string): Promise<void> {
   await transporter.sendMail({
     from,
     to: toEmail,
-    subject: `নিশি যাচাইকরণ কোড: ${otpCode}`,
-    text: `আপনার নিশি (Nishi) অ্যাকাউন্ট যাচাইকরণের জন্য ওয়ান-টাইম কোড (OTP) হলো: ${otpCode}\n\nএই কোডটি ৫ মিনিটের মধ্যে মেয়াদোত্তীর্ণ হবে। আপনার গোপনীয়তা আমাদের সর্বোচ্চ অগ্রাধিকার — এই কোড কারও সাথে শেয়ার করবেন না।`,
+    subject: `Nishi - 18+ যাচাইকরণ কোড: ${otpCode}`,
+    text: `আপনার Nishi - 18+ অ্যাকাউন্ট যাচাইকরণের জন্য ওয়ান-টাইম কোড (OTP) হলো: ${otpCode}\n\nএই কোডটি ৫ মিনিটের মধ্যে মেয়াদোত্তীর্ণ হবে। আপনার গোপনীয়তা আমাদের সর্বোচ্চ অগ্রাধিকার — এই কোড কারও সাথে শেয়ার করবেন না।`,
     html: `
       <div style="background:#0E0A0D;color:#F5ECE8;padding:36px 24px;font-family:'Segoe UI',Arial,sans-serif;">
         <div style="max-width:480px;margin:0 auto;background:#171115;border:1px solid #2E2128;border-radius:12px;padding:32px;">
-          <p style="margin:0 0 8px;font-size:22px;font-weight:600;color:#D8B898;letter-spacing:0.04em;">Nishi</p>
+          <p style="margin:0 0 8px;font-size:22px;font-weight:600;color:#D8B898;letter-spacing:0.04em;">Nishi - 18+</p>
           <h1 style="margin:0 0 12px;font-size:20px;font-weight:600;color:#F5ECE8;">আপনার Gmail যাচাইকরণ কোড</h1>
           <p style="margin:0 0 24px;font-size:14px;line-height:1.6;color:#B8A5A8;">
             ১৮+ বয়স যাচাই এবং গোপনীয় অ্যাকাউন্টে প্রবেশের জন্য নিচের ৬-অঙ্কের কোডটি ব্যবহার করুন।
@@ -728,6 +741,9 @@ async function sendOtpEmail(toEmail: string, otpCode: string): Promise<void> {
 
 async function sendDiscreetOrderEmail(toEmail: string, order: Order): Promise<void> {
   if (!isSmtpConfigured()) return;
+  const fingerprint = getSmtpFingerprint();
+  if (lastFailedSmtpFingerprint === fingerprint) return;
+
   try {
     const transporter = createMailer();
     const { from } = getSmtpCreds();
@@ -736,18 +752,17 @@ async function sendDiscreetOrderEmail(toEmail: string, order: Order): Promise<vo
       from,
       to: toEmail,
       subject: `অর্ডার নিশ্চিত হয়েছে · ${order.referenceCode}`,
-      text: `আপনার গোপনীয় অর্ডার (${order.referenceCode}) সফলভাবে গ্রহণ করা হয়েছে।\nমোট পরিমাণ: ৳${order.total}\nপেমেন্ট রেফারেন্স: ${order.paymentBillingAlias}\nপ্যাকেজিং: ১০০% আনব্র্যান্ডেড প্লেন বক্স।`,
+      text: `আপনার গোপনীয় অর্ডার (${order.referenceCode}) সফলভাবে গ্রহণ করা হয়েছে।\nমোট পরিমাণ: ৳${order.total}\nপ্যাকেজিং: ১০০% আনব্র্যান্ডেড প্লেন বক্স।`,
       html: `
         <div style="background:#0E0A0D;color:#F5ECE8;padding:32px 24px;font-family:'Segoe UI',Arial,sans-serif;">
           <div style="max-width:480px;margin:0 auto;background:#171115;border:1px solid #2E2128;border-radius:12px;padding:28px;">
-            <p style="margin:0 0 8px;font-size:18px;font-weight:600;color:#D8B898;">Nishi Care Logistics</p>
+            <p style="margin:0 0 8px;font-size:18px;font-weight:600;color:#D8B898;">Nishi - 18+</p>
             <h2 style="margin:0 0 12px;font-size:18px;color:#F5ECE8;">আপনার পার্সেল অনুরোধ গৃহীত হয়েছে</h2>
             <p style="margin:0 0 18px;font-size:14px;color:#B8A5A8;line-height:1.6;">
               আপনার গোপনীয়তা রক্ষার্থে এই ইমেইলে কোনো পণ্যের বিবরণ রাখা হয়নি।
             </p>
             <div style="background:#0E0A0D;border-radius:8px;padding:16px;font-size:13px;line-height:1.8;color:#E4D7D3;">
               <div><strong>রেফারেন্স কোড:</strong> ${order.referenceCode}</div>
-              <div><strong>বিলিং পরিচয়:</strong> ${order.paymentBillingAlias}</div>
               <div><strong>মোট পরিমাণ:</strong> ৳${order.total}</div>
               <div><strong>প্যাকেজিং:</strong> সাধারণ সিল্ড বক্স (কোনো লোগো নেই)</div>
             </div>
@@ -755,8 +770,17 @@ async function sendDiscreetOrderEmail(toEmail: string, order: Order): Promise<vo
         </div>
       `,
     });
+    lastFailedSmtpFingerprint = null;
   } catch (err) {
-    console.error('Discreet email confirmation failed:', (err as Error).message);
+    const smtpErr = err as { code?: string; responseCode?: number; message?: string };
+    if (smtpErr.code === 'EAUTH' || smtpErr.responseCode === 535) {
+      lastFailedSmtpFingerprint = fingerprint;
+      console.warn(
+        'Discreet order email skipped: Gmail SMTP authentication failed (535). Update SMTP_PASS with a valid 16-character Google App Password.'
+      );
+      return;
+    }
+    console.warn('Discreet order email skipped:', smtpErr.code || smtpErr.message || 'SMTP_ERROR');
   }
 }
 

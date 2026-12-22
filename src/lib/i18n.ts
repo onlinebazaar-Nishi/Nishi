@@ -4,7 +4,7 @@ export type AppTheme = 'dark' | 'light';
 export const UI_COPY = {
   bn: {
     brandName: 'NISHI',
-    brandSub: '18+ Private Boutique',
+    brandSub: '18+',
     menuHeading: 'মেনু',
     categoriesHeading: 'ক্যাটাগরি',
     personalHeading: 'পার্সোনাল',
@@ -60,7 +60,7 @@ export const UI_COPY = {
   },
   en: {
     brandName: 'NISHI',
-    brandSub: '18+ Private Boutique',
+    brandSub: '18+',
     menuHeading: 'Menu',
     categoriesHeading: 'Categories',
     personalHeading: 'Personal',

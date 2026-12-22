@@ -82,7 +82,6 @@ export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>('home');
   const [selectedCategory, setSelectedCategory] = useState<'all' | ProductCategory>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [sortBy, setSortBy] = useState<'featured' | 'price_asc' | 'price_desc'>('featured');
 
   const [wishlist, setWishlist] = useState<string[]>(() => {
     try {
@@ -231,14 +230,8 @@ export default function App() {
       );
     }
 
-    const sorted = [...list];
-    if (sortBy === 'price_asc') {
-      sorted.sort((a, b) => a.defaultPrice - b.defaultPrice);
-    } else if (sortBy === 'price_desc') {
-      sorted.sort((a, b) => b.defaultPrice - a.defaultPrice);
-    }
-    return sorted;
-  }, [products, activeView, selectedCategory, searchQuery, sortBy, wishlist]);
+    return list;
+  }, [products, activeView, selectedCategory, searchQuery, wishlist]);
 
   const handleConfirmAgeGate = () => {
     setAgeVerifiedGate(true);
@@ -303,7 +296,6 @@ export default function App() {
   const categoryLabels = normalizedSettings.categoryLabels;
   const getCategoryLabel = (cat: 'all' | ProductCategory) =>
     lang === 'bn' ? categoryLabels[cat] : copy.categories[cat];
-  const currentCategoryLabel = getCategoryLabel(selectedCategory);
 
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] transition-colors duration-200">
@@ -380,29 +372,28 @@ export default function App() {
               </button>
             </div>
 
-            {/* Plain text-only PROFILE action (shows Google photo + real name once signed in) */}
+            {/* Top-right account action (Gmail avatar photo only once signed in) */}
             <div className="flex items-center gap-3 shrink-0">
               {user ? (
                 <button
                   type="button"
                   onClick={() => setActiveView('orders')}
-                  className={`inline-flex items-center gap-2 text-xs font-semibold tracking-wider transition-colors whitespace-nowrap shrink-0 ${
-                    activeView === 'home'
-                      ? 'text-[#F5ECE8] hover:text-[var(--text-accent)]'
-                      : 'text-[var(--text-primary)] hover:text-[var(--text-accent)]'
-                  }`}
+                  aria-label={user.displayAlias || 'Profile'}
+                  title={user.displayAlias || 'Profile'}
+                  className="inline-flex items-center justify-center rounded-full transition-opacity hover:opacity-90 shrink-0"
                 >
                   {user.photoURL ? (
                     <img
                       src={user.photoURL}
                       alt={user.displayAlias}
                       referrerPolicy="no-referrer"
-                      className="w-6 h-6 rounded-full object-cover border border-[var(--text-accent)]/40 shrink-0"
+                      className="w-8 h-8 rounded-full object-cover border border-[var(--text-accent)]/50 shrink-0"
                     />
                   ) : (
-                    <UserCheck className="w-4 h-4 text-[var(--text-accent)]" aria-hidden="true" />
+                    <span className="w-8 h-8 rounded-full bg-[var(--bg-surface)] border border-[var(--text-accent)]/40 flex items-center justify-center">
+                      <UserCheck className="w-4 h-4 text-[var(--text-accent)]" aria-hidden="true" />
+                    </span>
                   )}
-                  <span>{user.displayAlias}</span>
                 </button>
               ) : (
                 <button
@@ -488,37 +479,14 @@ export default function App() {
 
           {(activeView === 'shop' || activeView === 'wishlist') && (
             <div className="space-y-5">
-              <div className="flex flex-wrap items-end justify-between gap-4">
+              {activeView === 'wishlist' && (
                 <div>
-                  {activeView === 'wishlist' && (
-                    <p className="text-xs text-[var(--text-accent)] mb-1">{copy.wishlistEyebrow}</p>
-                  )}
+                  <p className="text-xs text-[var(--text-accent)] mb-1">{copy.wishlistEyebrow}</p>
                   <h2 className="font-editorial text-3xl sm:text-4xl font-semibold text-[var(--text-primary)]">
-                    {activeView === 'wishlist' ? copy.wishlistTitle : currentCategoryLabel}
+                    {copy.wishlistTitle}
                   </h2>
                 </div>
-
-                <div className="flex items-center gap-3">
-                  <label
-                    htmlFor="sort-select"
-                    className="text-xs text-[var(--text-muted)] whitespace-nowrap"
-                  >
-                    {copy.sortLabel}
-                  </label>
-                  <select
-                    id="sort-select"
-                    value={sortBy}
-                    onChange={(e) =>
-                      setSortBy(e.target.value as 'featured' | 'price_asc' | 'price_desc')
-                    }
-                    className="px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] outline-none focus:border-[var(--text-accent)]"
-                  >
-                    <option value="featured">{copy.sortFeatured}</option>
-                    <option value="price_asc">{copy.sortPriceAsc}</option>
-                    <option value="price_desc">{copy.sortPriceDesc}</option>
-                  </select>
-                </div>
-              </div>
+              )}
 
               {activeView === 'shop' && (
                 <div className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
