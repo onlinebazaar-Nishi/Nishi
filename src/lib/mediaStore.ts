@@ -106,3 +106,42 @@ export function formatFileSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+/**
+ * Compresses a gallery image into a crisp JPEG data URL (~30–90 KB)
+ * so it fits comfortably inside Firestore and syncs across all phones.
+ */
+export async function compressImageToDataUrl(
+  file: File,
+  maxDimension = 720,
+  quality = 0.74
+): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('ছবিটি পড়া যায়নি।'));
+      el.src = objectUrl;
+    });
+
+    const scale = Math.min(1, maxDimension / Math.max(img.width || 1, img.height || 1));
+    const width = Math.max(1, Math.round(img.width * scale));
+    const height = Math.max(1, Math.round(img.height * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('ছবি প্রসেস করা যায়নি।');
+    ctx.drawImage(img, 0, 0, width, height);
+
+    let dataUrl = canvas.toDataURL('image/jpeg', quality);
+    if (dataUrl.length > 350000) {
+      dataUrl = canvas.toDataURL('image/jpeg', 0.56);
+    }
+    return dataUrl;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}

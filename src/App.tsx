@@ -37,6 +37,14 @@ import {
 } from './lib/api.ts';
 import { auth, clearSyncedUid, syncGoogleUserProfile } from './lib/firebase.ts';
 import {
+  readCachedProducts,
+  readCachedSettings,
+  subscribeStoreProducts,
+  subscribeStoreSettings,
+  writeCachedProducts,
+  writeCachedSettings,
+} from './lib/firestoreStore.ts';
+import {
   HERO_IMAGE,
   normalizeStoreSettings,
 } from './lib/format.ts';
@@ -72,10 +80,10 @@ export default function App() {
 
   const copy = UI_COPY[lang];
 
-  const [products, setProducts] = useState<Product[]>([]);
+  const [products, setProducts] = useState<Product[]>(() => readCachedProducts() || []);
   const [config, setConfig] = useState<AppConfig>(DEFAULT_CONFIG);
-  const [storeSettings, setStoreSettings] = useState<StoreSettings>(() =>
-    normalizeStoreSettings(null)
+  const [storeSettings, setStoreSettings] = useState<StoreSettings>(
+    () => readCachedSettings() || normalizeStoreSettings(null)
   );
 
   const [activeView, setActiveView] = useState<ActiveView>('home');
@@ -134,8 +142,20 @@ export default function App() {
       .catch(() => {
         if (active) showToast(UI_COPY[lang].loadingProducts);
       });
+
+    const unsubProducts = subscribeStoreProducts((cloudProducts) => {
+      if (!active) return;
+      setProducts(cloudProducts);
+    });
+    const unsubSettings = subscribeStoreSettings((cloudSettings) => {
+      if (!active) return;
+      setStoreSettings(cloudSettings);
+    });
+
     return () => {
       active = false;
+      unsubProducts();
+      unsubSettings();
     };
   }, [lang]);
 
@@ -392,11 +412,11 @@ export default function App() {
                       src={user.photoURL}
                       alt={user.displayAlias}
                       referrerPolicy="no-referrer"
-                      className="w-8 h-8 rounded-full object-cover border border-[var(--text-accent)]/50 shrink-0"
+                      className="w-7 h-7 rounded-full object-cover border border-[var(--text-accent)]/50 shrink-0"
                     />
                   ) : (
-                    <span className="w-8 h-8 rounded-full bg-[var(--bg-surface)] border border-[var(--text-accent)]/40 flex items-center justify-center">
-                      <UserCheck className="w-4 h-4 text-[var(--text-accent)]" aria-hidden="true" />
+                    <span className="w-7 h-7 rounded-full bg-[var(--bg-surface)] border border-[var(--text-accent)]/40 flex items-center justify-center">
+                      <UserCheck className="w-3.5 h-3.5 text-[var(--text-accent)]" aria-hidden="true" />
                     </span>
                   )}
                 </button>
@@ -478,27 +498,28 @@ export default function App() {
             <div className="space-y-8">
               {activeView === 'wishlist' && (
                 <div>
-                  <p className="text-xs text-[var(--text-accent)] mb-1">{copy.wishlistEyebrow}</p>
                   <h2 className="font-editorial text-3xl sm:text-4xl font-semibold text-[var(--text-primary)]">
                     {copy.wishlistTitle}
                   </h2>
                 </div>
               )}
 
-              <div className="relative w-full">
-                <Search
-                  className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                  aria-hidden="true"
-                />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={copy.searchPlaceholder}
-                  aria-label={copy.searchAria}
-                  className="w-full pl-10 pr-4 py-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--text-accent)] outline-none"
-                />
-              </div>
+              {activeView === 'shop' && (
+                <div className="relative w-full">
+                  <Search
+                    className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={copy.searchPlaceholder}
+                    aria-label={copy.searchAria}
+                    className="w-full pl-10 pr-4 py-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--text-accent)] outline-none"
+                  />
+                </div>
+              )}
 
               {filteredProducts.length === 0 ? (
                 <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-12 text-center space-y-2">
@@ -544,11 +565,19 @@ export default function App() {
               mode={activeView === 'personal_admin' ? 'admin' : 'editing'}
               products={products}
               settings={storeSettings}
+              user={user}
+              onOpenAuth={() => setIsAuthOpen(true)}
               onModeChange={(nextMode) =>
                 setActiveView(nextMode === 'admin' ? 'personal_admin' : 'personal_edit')
               }
-              onSettingsUpdated={setStoreSettings}
-              onProductsChanged={setProducts}
+              onSettingsUpdated={(nextSettings) => {
+                setStoreSettings(nextSettings);
+                writeCachedSettings(nextSettings);
+              }}
+              onProductsChanged={(nextProducts) => {
+                setProducts(nextProducts);
+                writeCachedProducts(nextProducts);
+              }}
               onOrdersSynced={(orderId, nextStatus) => {
                 setOrders((prev) =>
                   nextStatus === 'DELETED'

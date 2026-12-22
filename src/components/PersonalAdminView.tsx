@@ -16,6 +16,7 @@ import {
 import type {
   AdminStatus,
   CategoryLabelMap,
+  CustomerProfile,
   EditablePaymentMethod,
   Order,
   OrderStatus,
@@ -24,6 +25,7 @@ import type {
   StoreSettings,
 } from '../../shared/types.ts';
 import {
+  changeAdminPassword,
   createAdminProduct,
   deleteAdminOrder,
   deleteAdminProduct,
@@ -37,6 +39,7 @@ import {
   updateAdminSettings,
   uploadAdminMedia,
 } from '../lib/api.ts';
+import { isCurrentUserStoreOwner, seedProductsToCloud } from '../lib/firestoreStore.ts';
 import {
   CATEGORY_ORDER,
   formatBDT,
@@ -68,6 +71,8 @@ interface PersonalAdminViewProps {
   mode: 'editing' | 'admin';
   products: Product[];
   settings: StoreSettings;
+  user?: CustomerProfile | null;
+  onOpenAuth?: () => void;
   onModeChange: (mode: 'editing' | 'admin') => void;
   onSettingsUpdated: (settings: StoreSettings) => void;
   onProductsChanged: (products: Product[]) => void;
@@ -95,6 +100,8 @@ export function PersonalAdminView({
   mode,
   products,
   settings,
+  user,
+  onOpenAuth,
   onModeChange,
   onSettingsUpdated,
   onProductsChanged,
@@ -143,6 +150,13 @@ export function PersonalAdminView({
   const [videoProgress, setVideoProgress] = useState(0);
   const [videoInfo, setVideoInfo] = useState('');
   const [savingProd, setSavingProd] = useState(false);
+  const [syncingCloud, setSyncingCloud] = useState(false);
+
+  // Change password form (Editing section)
+  const [currentPass, setCurrentPass] = useState('');
+  const [newPass, setNewPass] = useState('');
+  const [confirmPass, setConfirmPass] = useState('');
+  const [changingPass, setChangingPass] = useState(false);
 
   const previewImageUrl = useResolvedMedia(prodImage);
   const previewVideoUrl = useResolvedMedia(prodVideo);
@@ -178,7 +192,48 @@ export function PersonalAdminView({
 
   useEffect(() => {
     void loadStatusAndData();
-  }, []);
+  }, [user?.email]);
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPass.trim().length < 6) {
+      onToast('নতুন পাসওয়ার্ড অন্তত ৬ অক্ষরের হতে হবে');
+      return;
+    }
+    if (newPass.trim() !== confirmPass.trim()) {
+      onToast('নতুন পাসওয়ার্ড ও কনফার্ম পাসওয়ার্ড মিলছে না');
+      return;
+    }
+    setChangingPass(true);
+    try {
+      await changeAdminPassword(currentPass.trim(), newPass.trim());
+      setCurrentPass('');
+      setNewPass('');
+      setConfirmPass('');
+      onToast('অ্যাডমিন ও এডিটিং পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে');
+    } catch (err) {
+      onToast((err as Error).message);
+    } finally {
+      setChangingPass(false);
+    }
+  };
+
+  const handleSyncCatalogToCloud = async () => {
+    if (!isCurrentUserStoreOwner()) {
+      onToast('ক্লাউডে সিঙ্ক করতে স্টোর ওনার জিমেইল দিয়ে লগইন করুন');
+      onOpenAuth?.();
+      return;
+    }
+    setSyncingCloud(true);
+    try {
+      await seedProductsToCloud(products);
+      onToast('সব পণ্য ক্লাউডে সিঙ্ক হয়েছে—এখন যেকোনো ফোনে দেখা যাবে');
+    } catch (err) {
+      onToast((err as Error).message);
+    } finally {
+      setSyncingCloud(false);
+    }
+  };
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -471,6 +526,21 @@ export function PersonalAdminView({
                   : 'প্রবেশ করুন'}
             </button>
           </form>
+
+          {!isCurrentUserStoreOwner() && onOpenAuth && (
+            <div className="pt-4 border-t border-[var(--border-hairline)] space-y-2.5">
+              <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+                যেকোনো ফোন থেকে লাইভ এডিট ও ক্লাউডে সেভ করতে আপনার স্টোর ওনার জিমেইল দিয়ে লগইন করুন।
+              </p>
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="w-full py-2 px-4 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-strong)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors"
+              >
+                জিমেইল দিয়ে লগইন করুন
+              </button>
+            </div>
+          )}
         </div>
       </section>
     );
@@ -987,9 +1057,22 @@ export function PersonalAdminView({
 
           {/* Existing Products List */}
           <div className="space-y-3">
-            <h3 className="text-base font-semibold text-[var(--text-primary)]">
-              বিদ্যমান পণ্য ({products.length})
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-semibold text-[var(--text-primary)]">
+                বিদ্যমান পণ্য ({products.length})
+              </h3>
+              {isCurrentUserStoreOwner() && (
+                <button
+                  type="button"
+                  onClick={handleSyncCatalogToCloud}
+                  disabled={syncingCloud}
+                  className="inline-flex items-center gap-1.5 py-1.5 px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors disabled:opacity-60"
+                >
+                  <Save className="w-3.5 h-3.5 text-[var(--text-accent)]" aria-hidden="true" />
+                  <span>{syncingCloud ? 'সিঙ্ক হচ্ছে...' : 'সব ফোনে সিঙ্ক করুন'}</span>
+                </button>
+              )}
+            </div>
             <div className="divide-y divide-[var(--border-hairline)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl overflow-hidden">
               {products.map((product) => (
                 <div
@@ -1033,6 +1116,55 @@ export function PersonalAdminView({
               ))}
             </div>
           </div>
+
+          {/* Change Admin & Editing Password Card */}
+          <form
+            onSubmit={handleChangePassword}
+            className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl p-6 space-y-4"
+          >
+            <div className="flex items-center gap-2">
+              <Lock className="w-4 h-4 text-[var(--text-accent)]" aria-hidden="true" />
+              <h3 className="text-base font-semibold text-[var(--text-primary)]">
+                অ্যাডমিন ও এডিটিং পাসওয়ার্ড পরিবর্তন
+              </h3>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <input
+                type="password"
+                required
+                value={currentPass}
+                onChange={(e) => setCurrentPass(e.target.value)}
+                placeholder="বর্তমান পাসওয়ার্ড"
+                className="px-3.5 py-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] outline-none focus:border-[var(--text-accent)]"
+              />
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={newPass}
+                onChange={(e) => setNewPass(e.target.value)}
+                placeholder="নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)"
+                className="px-3.5 py-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] outline-none focus:border-[var(--text-accent)]"
+              />
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={confirmPass}
+                onChange={(e) => setConfirmPass(e.target.value)}
+                placeholder="নতুন পাসওয়ার্ড পুনরায় দিন"
+                className="px-3.5 py-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] outline-none focus:border-[var(--text-accent)]"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={changingPass}
+              className="inline-flex items-center gap-1.5 py-2.5 px-5 rounded-lg bg-[#9F2A47] hover:bg-[#B83254] disabled:opacity-60 text-xs font-medium text-[#F5ECE8] transition-colors"
+            >
+              <Save className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{changingPass ? 'পরিবর্তন হচ্ছে...' : 'পাসওয়ার্ড পরিবর্তন করুন'}</span>
+            </button>
+          </form>
         </div>
       ) : (
         <div className="space-y-6">

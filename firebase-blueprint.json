@@ -68,6 +68,287 @@
         "email",
         "updatedAt"
       ]
+    },
+    "StoreProduct": {
+      "title": "StoreProduct",
+      "description": "Publicly readable catalog item editable only by the store owner across devices.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slug": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "categoryLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "image": {
+          "type": "string",
+          "maxLength": 450000
+        },
+        "video": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "badge": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "inStock": {
+          "type": "boolean"
+        },
+        "defaultPrice": {
+          "type": "number"
+        },
+        "materialNote": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "safetyNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "highlights": {
+          "type": "array"
+        },
+        "variants": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "slug",
+        "title",
+        "category",
+        "categoryLabel",
+        "inStock",
+        "defaultPrice",
+        "image",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StoreSettingsDoc": {
+      "title": "StoreSettingsDoc",
+      "description": "Storefront configuration synced in real time across devices.",
+      "type": "object",
+      "properties": {
+        "heroTitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "heroSubtitle": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "heroCta": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "categoryLabels": {
+          "type": "object"
+        },
+        "paymentMethods": {
+          "type": "array"
+        },
+        "deliveryFees": {
+          "type": "object"
+        },
+        "freeDeliveryThreshold": {
+          "type": "number"
+        },
+        "storeBio": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "heroTitle",
+        "heroSubtitle",
+        "heroCta",
+        "updatedAt"
+      ]
+    },
+    "AdminPasscodeDoc": {
+      "title": "AdminPasscodeDoc",
+      "description": "Salted SHA-256 hash of the admin/editing passcode, readable and writable only by the verified store owner.",
+      "type": "object",
+      "properties": {
+        "hash": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 128
+        },
+        "salt": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "hash",
+        "salt",
+        "updatedAt"
+      ]
+    },
+    "StoreOrder": {
+      "title": "StoreOrder",
+      "description": "Customer order synced across devices; accessible only to the owning customer or store owner.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "referenceCode": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "items": {
+          "type": "array"
+        },
+        "subtotal": {
+          "type": "number"
+        },
+        "deliveryFee": {
+          "type": "number"
+        },
+        "total": {
+          "type": "number"
+        },
+        "deliveryZone": {
+          "type": "string",
+          "enum": ["dhaka", "outside_dhaka"]
+        },
+        "recipientDisplay": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "recipientNameHidden": {
+          "type": "boolean"
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "deliveryCodeWord": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "courierNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "plainPackagingLabel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["bkash", "nagad", "rocket"]
+        },
+        "hideNameOnPayment": {
+          "type": "boolean"
+        },
+        "paymentBillingAlias": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "paymentSenderNumber": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "paymentTrxId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending_verification", "confirmed", "discreetly_shipped", "delivered", "cancelled"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "referenceCode",
+        "ownerUid",
+        "ownerEmail",
+        "items",
+        "subtotal",
+        "deliveryFee",
+        "total",
+        "deliveryZone",
+        "recipientDisplay",
+        "phone",
+        "address",
+        "paymentMethod",
+        "paymentSenderNumber",
+        "paymentTrxId",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -82,6 +363,30 @@
         "$ref": "#/entities/UserPrivateInfo"
       },
       "description": "Isolated private customer PII accessible only by the verified owner."
+    },
+    "/products/{productId}": {
+      "schema": {
+        "$ref": "#/entities/StoreProduct"
+      },
+      "description": "Public storefront catalog; writable strictly by the verified store owner."
+    },
+    "/settings/{settingId}": {
+      "schema": {
+        "$ref": "#/entities/StoreSettingsDoc"
+      },
+      "description": "Public storefront settings doc ('store'); writable strictly by the verified store owner."
+    },
+    "/config/{configId}": {
+      "schema": {
+        "$ref": "#/entities/AdminPasscodeDoc"
+      },
+      "description": "Salted SHA-256 admin/editing passcode hash doc ('admin'); owner-only read/write."
+    },
+    "/orders/{orderId}": {
+      "schema": {
+        "$ref": "#/entities/StoreOrder"
+      },
+      "description": "Customer orders; owners read/create their own, store owner confirms/deletes across devices."
     }
   }
 }

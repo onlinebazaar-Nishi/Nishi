@@ -67,6 +67,9 @@ function sanitizeMediaUrl(raw: unknown): string {
   if (!trimmed) return '';
   if (/^\/api\/media\/[a-zA-Z0-9._-]+$/.test(trimmed)) return trimmed;
   if (/^idb:[a-zA-Z0-9_-]+$/.test(trimmed)) return trimmed;
+  if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed) && trimmed.length <= 450000) {
+    return trimmed;
+  }
   if (/^https?:\/\//i.test(trimmed) && trimmed.length <= 600) return trimmed;
   return '';
 }
@@ -895,7 +898,7 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
 
 const app = express();
 app.disable('x-powered-by');
-app.use(express.json({ limit: '100kb' }));
+app.use(express.json({ limit: '1mb' }));
 
 // Security headers
 app.use((_req, res, next) => {
@@ -971,6 +974,26 @@ app.post('/api/admin/login', (req, res) => {
     return;
   }
   res.json({ token: signAdminToken() });
+});
+
+app.post('/api/admin/change-password', requireAdmin, (req, res) => {
+  const currentPassword =
+    typeof req.body?.currentPassword === 'string' ? req.body.currentPassword.trim() : '';
+  const newPassword =
+    typeof req.body?.newPassword === 'string' ? req.body.newPassword.trim() : '';
+
+  if (!currentPassword || !verifyAdminPasscode(currentPassword)) {
+    res.status(401).json({ error: 'বর্তমান পাসওয়ার্ডটি সঠিক নয়।' });
+    return;
+  }
+  if (newPassword.length < 6 || newPassword.length > 64) {
+    res.status(400).json({ error: 'নতুন পাসওয়ার্ড অন্তত ৬ অক্ষরের হতে হবে।' });
+    return;
+  }
+
+  store.adminCredential = hashPasscode(newPassword);
+  saveStore(store);
+  res.json({ ok: true, token: signAdminToken() });
 });
 
 app.post('/api/admin/logout', requireAdmin, (req: AuthedRequest, res) => {

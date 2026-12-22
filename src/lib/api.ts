@@ -10,13 +10,36 @@ import type {
   StoreSettings,
 } from '../../shared/types.ts';
 import { FALLBACK_CATALOG } from './catalogFallback.ts';
+import {
+  createOrderInCloud,
+  deleteOrderFromCloud,
+  deleteProductFromCloud,
+  fetchAllOrdersFromCloud,
+  fetchMyOrdersFromCloud,
+  hasCloudAdminPasscode,
+  isCurrentUserStoreOwner,
+  readCachedProducts,
+  readCachedSettings,
+  saveProductToCloud,
+  saveSettingsToCloud,
+  setCloudAdminPasscode,
+  updateOrderStatusInCloud,
+  verifyCloudAdminPasscode,
+  writeCachedProducts,
+  writeCachedSettings,
+} from './firestoreStore.ts';
 import { normalizeStoreSettings, resolveAssetImage } from './format.ts';
-import { MAX_MEDIA_SIZE_BYTES, saveLocalMedia } from './mediaStore.ts';
+import {
+  compressImageToDataUrl,
+  MAX_MEDIA_SIZE_BYTES,
+  saveLocalMedia,
+} from './mediaStore.ts';
 
 // Session tokens are held strictly in JS memory (never localStorage/sessionStorage)
 let sessionToken: string | null = null;
 let adminToken: string | null = null;
 let staticModeDetected = false;
+let staticAdminAuthed = false;
 
 const STATIC_ORDERS_KEY = 'nishi_static_orders_v1';
 const STATIC_SETTINGS_KEY = 'nishi_static_settings_v1';
@@ -193,10 +216,12 @@ export async function fetchAppConfig(): Promise<AppConfig> {
 export async function fetchStoreSettings(): Promise<StoreSettings> {
   try {
     const data = await apiFetch<{ settings: StoreSettings }>('/api/settings');
-    return normalizeStoreSettings(data.settings);
+    const normalized = normalizeStoreSettings(data.settings);
+    writeCachedSettings(normalized);
+    return normalized;
   } catch (err) {
     if ((err as { code?: string }).code === 'STATIC_HOST') {
-      return readStaticSettings();
+      return readCachedSettings() || readStaticSettings();
     }
     throw err;
   }
@@ -205,10 +230,15 @@ export async function fetchStoreSettings(): Promise<StoreSettings> {
 export async function fetchProducts(): Promise<Product[]> {
   try {
     const data = await apiFetch<{ products: Product[] }>('/api/products');
-    return data.products.map((p) => ({ ...p, image: resolveAssetImage(p.image, p.category) }));
+    const resolved = data.products.map((p) => ({
+      ...p,
+      image: resolveAssetImage(p.image, p.category),
+    }));
+    writeCachedProducts(resolved);
+    return resolved;
   } catch (err) {
     if ((err as { code?: string }).code === 'STATIC_HOST') {
-      return readStaticProducts().map((p) => ({
+      return (readCachedProducts() || readStaticProducts()).map((p) => ({
         ...p,
         image: resolveAssetImage(p.image, p.category),
       }));
@@ -288,6 +318,12 @@ export async function fetchOrders(): Promise<Order[]> {
     return data.orders;
   } catch (err) {
     if ((err as { code?: string }).code === 'STATIC_HOST') {
+      try {
+        const cloud = await fetchMyOrdersFromCloud();
+        if (cloud.length > 0) return cloud;
+      } catch {
+        // Fallback to local orders below
+      }
       return readStaticOrders();
     }
     throw err;
@@ -366,7 +402,13 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
         status: 'pending_verification',
         createdAt: new Date().toISOString(),
       };
-      writeStaticOrders([order, ...readStaticOrders()]);
+      const nextStatic = [order, ...readStaticOrders()];
+      writeStaticOrders(nextStatic);
+      try {
+        await createOrderInCloud(order);
+      } catch {
+        // Keep local copy if offline or unauthenticated
+      }
       return order;
     }
     throw err;
@@ -392,32 +434,121 @@ export async function cancelOrder(orderId: string): Promise<Order> {
   }
 }
 
-// Admin API (strictly uses in-memory admin Bearer token)
+// Admin API (uses server Bearer token on Express; verified store-owner Google Auth + Firestore salted hash on static hosting)
 export async function fetchAdminStatus(): Promise<AdminStatus> {
-  return apiFetch<AdminStatus>('/api/admin/status', {}, true);
+  try {
+    return await apiFetch<AdminStatus>('/api/admin/status', {}, true);
+  } catch (err) {
+    if ((err as { code?: string }).code === 'STATIC_HOST') {
+      if (!isCurrentUserStoreOwner()) {
+        return { envConfigured: false, claimed: true, authenticated: false };
+      }
+      const claimed = await hasCloudAdminPasscode();
+      return {
+        envConfigured: false,
+        claimed,
+        authenticated: staticAdminAuthed,
+      };
+    }
+    throw err;
+  }
 }
 
 export async function setupAdminPasscode(passcode: string): Promise<{ token: string }> {
-  const res = await apiFetch<{ token: string }>('/api/admin/setup', {
-    method: 'POST',
-    body: JSON.stringify({ passcode }),
-  });
-  setAdminToken(res.token);
-  return res;
+  try {
+    const res = await apiFetch<{ token: string }>('/api/admin/setup', {
+      method: 'POST',
+      body: JSON.stringify({ passcode }),
+    });
+    setAdminToken(res.token);
+    if (isCurrentUserStoreOwner()) {
+      void setCloudAdminPasscode(passcode).catch(() => {});
+    }
+    return res;
+  } catch (err) {
+    if ((err as { code?: string }).code === 'STATIC_HOST') {
+      if (!isCurrentUserStoreOwner()) {
+        throw new Error('প্রথমে আপনার স্টোর ওনার জিমেইল অ্যাকাউন্ট দিয়ে লগইন করুন।');
+      }
+      await setCloudAdminPasscode(passcode);
+      staticAdminAuthed = true;
+      return { token: 'cloud-owner-session' };
+    }
+    throw err;
+  }
 }
 
 export async function loginAdminPasscode(passcode: string): Promise<{ token: string }> {
-  const res = await apiFetch<{ token: string }>('/api/admin/login', {
-    method: 'POST',
-    body: JSON.stringify({ passcode }),
-  });
-  setAdminToken(res.token);
-  return res;
+  try {
+    const res = await apiFetch<{ token: string }>('/api/admin/login', {
+      method: 'POST',
+      body: JSON.stringify({ passcode }),
+    });
+    setAdminToken(res.token);
+    if (isCurrentUserStoreOwner()) {
+      void setCloudAdminPasscode(passcode).catch(() => {});
+    }
+    return res;
+  } catch (err) {
+    if ((err as { code?: string }).code === 'STATIC_HOST') {
+      if (!isCurrentUserStoreOwner()) {
+        throw new Error('প্রথমে আপনার স্টোর ওনার জিমেইল অ্যাকাউন্ট দিয়ে লগইন করুন।');
+      }
+      const ok = await verifyCloudAdminPasscode(passcode);
+      if (!ok) {
+        throw new Error('ভুল অ্যাডমিন পাসওয়ার্ড।');
+      }
+      staticAdminAuthed = true;
+      return { token: 'cloud-owner-session' };
+    }
+    throw err;
+  }
+}
+
+export async function changeAdminPassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<void> {
+  const cleanNew = newPassword.trim();
+  if (cleanNew.length < 6 || cleanNew.length > 64) {
+    throw new Error('নতুন পাসওয়ার্ড অন্তত ৬ অক্ষরের হতে হবে।');
+  }
+  try {
+    const res = await apiFetch<{ ok: boolean; token: string }>(
+      '/api/admin/change-password',
+      {
+        method: 'POST',
+        body: JSON.stringify({ currentPassword, newPassword: cleanNew }),
+      },
+      true
+    );
+    if (res.token) setAdminToken(res.token);
+    if (isCurrentUserStoreOwner()) {
+      await setCloudAdminPasscode(cleanNew);
+    }
+  } catch (err) {
+    if ((err as { code?: string }).code === 'STATIC_HOST') {
+      if (!isCurrentUserStoreOwner()) {
+        throw new Error('পাসওয়ার্ড পরিবর্তন করতে স্টোর ওনার জিমেইল দিয়ে লগইন করুন।');
+      }
+      const hasExisting = await hasCloudAdminPasscode();
+      if (hasExisting) {
+        const ok = await verifyCloudAdminPasscode(currentPassword);
+        if (!ok) throw new Error('বর্তমান পাসওয়ার্ডটি সঠিক নয়।');
+      }
+      await setCloudAdminPasscode(cleanNew);
+      return;
+    }
+    throw err;
+  }
 }
 
 export async function logoutAdmin(): Promise<void> {
+  staticAdminAuthed = false;
   try {
-    await apiFetch('/api/admin/logout', { method: 'POST' }, true);
+    if (!staticModeDetected) {
+      await apiFetch('/api/admin/logout', { method: 'POST' }, true);
+    }
   } finally {
     setAdminToken(null);
   }
@@ -429,6 +560,12 @@ export async function fetchAdminOrders(): Promise<Order[]> {
     return data.orders;
   } catch (err) {
     if ((err as { code?: string }).code === 'STATIC_HOST') {
+      try {
+        const cloud = await fetchAllOrdersFromCloud();
+        if (cloud.length > 0) return cloud;
+      } catch {
+        // Fallback to local
+      }
       return readStaticOrders();
     }
     throw err;
@@ -448,15 +585,46 @@ export async function updateAdminOrderStatus(
       },
       true
     );
+    if (isCurrentUserStoreOwner()) {
+      void updateOrderStatusInCloud(orderId, status).catch(() => {});
+    }
     return data.order;
   } catch (err) {
     if ((err as { code?: string }).code === 'STATIC_HOST') {
+      if (isCurrentUserStoreOwner()) {
+        await updateOrderStatusInCloud(orderId, status).catch(() => {});
+      }
       const orders = readStaticOrders();
       const target = orders.find((o) => o.id === orderId);
-      if (!target) throw new Error('অর্ডারটি পাওয়া যায়নি।');
-      target.status = status;
-      writeStaticOrders(orders);
-      return target;
+      if (target) {
+        target.status = status;
+        writeStaticOrders(orders);
+        return target;
+      }
+      return {
+        id: orderId,
+        referenceCode: '',
+        ownerEmail: '',
+        items: [],
+        subtotal: 0,
+        deliveryFee: 0,
+        total: 0,
+        deliveryZone: 'dhaka',
+        recipientDisplay: '',
+        recipientNameHidden: false,
+        phone: '',
+        address: '',
+        deliveryCodeWord: '',
+        courierNote: '',
+        plainPackagingLabel: '',
+        paymentMethod: 'bkash',
+        hideNameOnPayment: false,
+        paymentBillingAlias: '',
+        paymentSenderNumber: '',
+        paymentTrxId: '',
+        status,
+        createdAt: new Date().toISOString(),
+      };
     }
     throw err;
   }
@@ -469,12 +637,16 @@ export async function deleteAdminOrder(orderId: string): Promise<void> {
       { method: 'DELETE' },
       true
     );
+    if (isCurrentUserStoreOwner()) {
+      void deleteOrderFromCloud(orderId).catch(() => {});
+    }
   } catch (err) {
     if ((err as { code?: string }).code === 'STATIC_HOST') {
+      if (isCurrentUserStoreOwner()) {
+        await deleteOrderFromCloud(orderId).catch(() => {});
+      }
       const orders = readStaticOrders();
-      const next = orders.filter((o) => o.id !== orderId);
-      if (next.length === orders.length) throw new Error('অর্ডারটি পাওয়া যায়নি।');
-      writeStaticOrders(next);
+      writeStaticOrders(orders.filter((o) => o.id !== orderId));
       return;
     }
     throw err;
@@ -482,20 +654,28 @@ export async function deleteAdminOrder(orderId: string): Promise<void> {
 }
 
 export async function updateAdminSettings(settings: StoreSettings): Promise<StoreSettings> {
+  const normalized = normalizeStoreSettings(settings);
+  writeCachedSettings(normalized);
+  writeStaticSettings(normalized);
   try {
     const data = await apiFetch<{ settings: StoreSettings }>(
       '/api/admin/settings',
       {
         method: 'PATCH',
-        body: JSON.stringify(settings),
+        body: JSON.stringify(normalized),
       },
       true
     );
-    return normalizeStoreSettings(data.settings);
+    const saved = normalizeStoreSettings(data.settings);
+    if (isCurrentUserStoreOwner()) {
+      void saveSettingsToCloud(saved).catch(() => {});
+    }
+    return saved;
   } catch (err) {
     if ((err as { code?: string }).code === 'STATIC_HOST') {
-      const normalized = normalizeStoreSettings(settings);
-      writeStaticSettings(normalized);
+      if (isCurrentUserStoreOwner()) {
+        return saveSettingsToCloud(normalized);
+      }
       return normalized;
     }
     throw err;
@@ -523,7 +703,16 @@ export async function uploadAdminMedia(
     throw new Error('ফাইলের সাইজ সর্বোচ্চ ১০০ MB হতে পারবে।');
   }
   const mediaType: 'image' | 'video' = file.type.startsWith('video/') ? 'video' : 'image';
-  const contentType = file.type || (mediaType === 'video' ? 'video/mp4' : 'image/jpeg');
+
+  // Always compress images into compact data URLs so they sync instantaneously across ALL phones via Firestore
+  if (mediaType === 'image') {
+    onProgress?.(35);
+    const dataUrl = await compressImageToDataUrl(file);
+    onProgress?.(100);
+    return { url: dataUrl, mediaType: 'image' };
+  }
+
+  const contentType = file.type || 'video/mp4';
 
   if (staticModeDetected) {
     onProgress?.(40);
@@ -600,12 +789,24 @@ export async function createAdminProduct(input: AdminProductInput): Promise<Prod
       },
       true
     );
-    return data.product;
+    const created = data.product;
+    // If client supplied a compressed cross-device data URL photo, preserve it in local + cloud
+    const merged: Product = {
+      ...created,
+      image: input.image && input.image.startsWith('data:image/') ? input.image : created.image,
+      video: input.video || created.video,
+    };
+    const nextCache = [merged, ...(readCachedProducts() || readStaticProducts())];
+    writeCachedProducts(nextCache);
+    if (isCurrentUserStoreOwner()) {
+      void saveProductToCloud(merged, true).catch(() => {});
+    }
+    return merged;
   } catch (err) {
     if ((err as { code?: string }).code === 'STATIC_HOST') {
       const catText = (input.categoryLabel || input.category || 'অন্যান্য').trim();
       const created: Product = {
-        id: `prod-${Date.now()}`,
+        id: `prod-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         slug: `item-${Date.now()}`,
         title: input.title.trim(),
         subtitle: input.subtitle.trim() || catText,
@@ -622,8 +823,11 @@ export async function createAdminProduct(input: AdminProductInput): Promise<Prod
         materialNote: catText,
         variants: [{ id: 'v-default', label: 'স্ট্যান্ডার্ড প্যাক', price: Math.round(input.price) }],
       };
-      writeStaticProducts([created, ...readStaticProducts()]);
-      return created;
+      const saved = isCurrentUserStoreOwner() ? await saveProductToCloud(created, true) : created;
+      const nextList = [saved, ...(readCachedProducts() || readStaticProducts())];
+      writeStaticProducts(nextList);
+      writeCachedProducts(nextList);
+      return saved;
     }
     throw err;
   }
@@ -642,10 +846,22 @@ export async function updateAdminProduct(
       },
       true
     );
-    return data.product;
+    const updated: Product = {
+      ...data.product,
+      image: input.image && input.image.startsWith('data:image/') ? input.image : data.product.image,
+      video: input.video === '' ? undefined : input.video ?? data.product.video,
+    };
+    const nextCache = (readCachedProducts() || readStaticProducts()).map((p) =>
+      p.id === updated.id ? updated : p
+    );
+    writeCachedProducts(nextCache);
+    if (isCurrentUserStoreOwner()) {
+      void saveProductToCloud(updated, false).catch(() => {});
+    }
+    return updated;
   } catch (err) {
     if ((err as { code?: string }).code === 'STATIC_HOST') {
-      const list = readStaticProducts();
+      const list = readCachedProducts() || readStaticProducts();
       const idx = list.findIndex((p) => p.id === productId);
       if (idx === -1) throw new Error('পণ্যটি পাওয়া যায়নি।');
       const current = list[idx];
@@ -672,9 +888,11 @@ export async function updateAdminProduct(
             ? [{ ...current.variants[0], price: nextPrice }, ...current.variants.slice(1)]
             : [{ id: 'v-default', label: 'স্ট্যান্ডার্ড প্যাক', price: nextPrice }],
       };
-      list[idx] = updated;
+      const saved = isCurrentUserStoreOwner() ? await saveProductToCloud(updated, false) : updated;
+      list[idx] = saved;
       writeStaticProducts(list);
-      return updated;
+      writeCachedProducts(list);
+      return saved;
     }
     throw err;
   }
@@ -687,9 +905,19 @@ export async function deleteAdminProduct(productId: string): Promise<void> {
       { method: 'DELETE' },
       true
     );
+    const nextCache = (readCachedProducts() || readStaticProducts()).filter((p) => p.id !== productId);
+    writeCachedProducts(nextCache);
+    if (isCurrentUserStoreOwner()) {
+      void deleteProductFromCloud(productId).catch(() => {});
+    }
   } catch (err) {
     if ((err as { code?: string }).code === 'STATIC_HOST') {
-      writeStaticProducts(readStaticProducts().filter((p) => p.id !== productId));
+      if (isCurrentUserStoreOwner()) {
+        await deleteProductFromCloud(productId);
+      }
+      const nextList = (readCachedProducts() || readStaticProducts()).filter((p) => p.id !== productId);
+      writeStaticProducts(nextList);
+      writeCachedProducts(nextList);
       return;
     }
     throw err;

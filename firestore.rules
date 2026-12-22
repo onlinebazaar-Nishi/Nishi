@@ -23,10 +23,20 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
     function isVerifiedOwner(userId) {
-      return isSignedIn()
-        && request.auth.uid == userId
-        && request.auth.token.email_verified == true;
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isStoreOwner() {
+      return isVerifiedUser()
+        && (
+          request.auth.token.email == 'whatsapp.numbers.backup.2.0@gmail.com'
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
     }
 
     function isValidUserProfile(data, userId) {
@@ -55,6 +65,113 @@ service cloud.firestore {
         && data.email.size() >= 5
         && data.email.size() <= 160
         && data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data, productId) {
+      return data.id is string
+        && data.id == productId
+        && isValidId(data.id)
+        && data.slug is string
+        && data.slug.size() <= 128
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 200))
+        && data.category is string
+        && data.category.size() >= 1
+        && data.category.size() <= 80
+        && data.categoryLabel is string
+        && data.categoryLabel.size() >= 1
+        && data.categoryLabel.size() <= 80
+        && (!('description' in data) || (data.description is string && data.description.size() <= 1000))
+        && data.image is string
+        && data.image.size() <= 450000
+        && (!('video' in data) || (data.video is string && data.video.size() <= 1000))
+        && (!('badge' in data) || (data.badge is string && data.badge.size() <= 40))
+        && data.inStock is bool
+        && data.defaultPrice is number
+        && data.defaultPrice >= 1
+        && data.defaultPrice <= 500000
+        && (!('materialNote' in data) || (data.materialNote is string && data.materialNote.size() <= 80))
+        && (!('safetyNote' in data) || (data.safetyNote is string && data.safetyNote.size() <= 300))
+        && (!('highlights' in data) || (data.highlights is list && data.highlights.size() <= 10))
+        && (!('variants' in data) || (data.variants is list && data.variants.size() <= 10))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreSettings(data) {
+      return data.heroTitle is string
+        && data.heroTitle.size() <= 200
+        && data.heroSubtitle is string
+        && data.heroSubtitle.size() <= 500
+        && data.heroCta is string
+        && data.heroCta.size() <= 80
+        && (!('categoryLabels' in data) || data.categoryLabels is map)
+        && (!('paymentMethods' in data) || (data.paymentMethods is list && data.paymentMethods.size() <= 5))
+        && (!('deliveryFees' in data) || data.deliveryFees is map)
+        && (!('freeDeliveryThreshold' in data) || (data.freeDeliveryThreshold is number && data.freeDeliveryThreshold >= 0 && data.freeDeliveryThreshold <= 1000000))
+        && (!('storeBio' in data) || (data.storeBio is string && data.storeBio.size() <= 500))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminConfig(data) {
+      return data.hash is string
+        && data.hash.size() >= 32
+        && data.hash.size() <= 128
+        && data.salt is string
+        && data.salt.size() >= 8
+        && data.salt.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data, orderId) {
+      return data.id is string
+        && data.id == orderId
+        && isValidId(data.id)
+        && data.referenceCode is string
+        && data.referenceCode.size() >= 3
+        && data.referenceCode.size() <= 40
+        && data.ownerUid is string
+        && isValidId(data.ownerUid)
+        && data.ownerEmail is string
+        && data.ownerEmail.size() >= 3
+        && data.ownerEmail.size() <= 160
+        && data.items is list
+        && data.items.size() > 0
+        && data.items.size() <= 30
+        && data.subtotal is number
+        && data.subtotal >= 0
+        && data.deliveryFee is number
+        && data.deliveryFee >= 0
+        && data.total is number
+        && data.total >= 0
+        && data.deliveryZone in ['dhaka', 'outside_dhaka']
+        && data.recipientDisplay is string
+        && data.recipientDisplay.size() <= 120
+        && (!('recipientNameHidden' in data) || data.recipientNameHidden is bool)
+        && data.phone is string
+        && data.phone.size() <= 30
+        && data.address is string
+        && data.address.size() <= 300
+        && (!('deliveryCodeWord' in data) || (data.deliveryCodeWord is string && data.deliveryCodeWord.size() <= 80))
+        && (!('courierNote' in data) || (data.courierNote is string && data.courierNote.size() <= 300))
+        && (!('plainPackagingLabel' in data) || (data.plainPackagingLabel is string && data.plainPackagingLabel.size() <= 120))
+        && data.paymentMethod in ['bkash', 'nagad', 'rocket']
+        && (!('hideNameOnPayment' in data) || data.hideNameOnPayment is bool)
+        && (!('paymentBillingAlias' in data) || (data.paymentBillingAlias is string && data.paymentBillingAlias.size() <= 120))
+        && data.paymentSenderNumber is string
+        && data.paymentSenderNumber.size() <= 30
+        && data.paymentTrxId is string
+        && data.paymentTrxId.size() <= 64
+        && data.status in ['pending_verification', 'confirmed', 'discreetly_shipped', 'delivered', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /admins/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
     }
 
     match /users/{userId} {
@@ -103,6 +220,100 @@ service cloud.firestore {
 
         allow delete: if false;
       }
+    }
+
+    // Public catalog synced across all phones/devices; writable only by verified store owner
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+
+      allow create: if isStoreOwner()
+        && isValidId(productId)
+        && isValidProduct(incoming(), productId)
+        && incoming().keys().hasAll(['id', 'slug', 'title', 'category', 'categoryLabel', 'inStock', 'defaultPrice', 'image', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'slug', 'title', 'subtitle', 'category', 'categoryLabel', 'description', 'image', 'video', 'badge', 'inStock', 'defaultPrice', 'materialNote', 'safetyNote', 'highlights', 'variants', 'createdAt', 'updatedAt'])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isStoreOwner()
+        && isValidId(productId)
+        && isValidProduct(incoming(), productId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['slug', 'title', 'subtitle', 'category', 'categoryLabel', 'description', 'image', 'video', 'badge', 'inStock', 'defaultPrice', 'materialNote', 'safetyNote', 'highlights', 'variants', 'updatedAt']);
+
+      allow delete: if isStoreOwner() && isValidId(productId);
+    }
+
+    // Public storefront settings doc ('store') synced across devices
+    match /settings/{settingId} {
+      allow get: if settingId == 'store';
+      allow list: if false;
+
+      allow create: if isStoreOwner()
+        && settingId == 'store'
+        && isValidStoreSettings(incoming())
+        && incoming().keys().hasAll(['heroTitle', 'heroSubtitle', 'heroCta', 'updatedAt'])
+        && incoming().keys().hasOnly(['heroTitle', 'heroSubtitle', 'heroCta', 'categoryLabels', 'paymentMethods', 'deliveryFees', 'freeDeliveryThreshold', 'storeBio', 'updatedAt'])
+        && incoming().updatedAt == request.time;
+
+      allow update: if isStoreOwner()
+        && settingId == 'store'
+        && isValidStoreSettings(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['heroTitle', 'heroSubtitle', 'heroCta', 'categoryLabels', 'paymentMethods', 'deliveryFees', 'freeDeliveryThreshold', 'storeBio', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // Salted SHA-256 admin/editing passcode hash (verified store owner only)
+    match /config/{configId} {
+      allow get: if isStoreOwner() && configId == 'admin';
+      allow list: if false;
+
+      allow create: if isStoreOwner()
+        && configId == 'admin'
+        && isValidAdminConfig(incoming())
+        && incoming().keys().hasAll(['hash', 'salt', 'updatedAt'])
+        && incoming().keys().hasOnly(['hash', 'salt', 'updatedAt'])
+        && incoming().updatedAt == request.time;
+
+      allow update: if isStoreOwner()
+        && configId == 'admin'
+        && isValidAdminConfig(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['hash', 'salt', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // Cross-device orders (customer owns their own; store owner can confirm/delete any order)
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId)
+        && (isStoreOwner() || (isVerifiedUser() && existing().ownerUid == request.auth.uid));
+
+      allow list: if isStoreOwner()
+        || (isVerifiedUser() && resource.data.ownerUid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(orderId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().status == 'pending_verification'
+        && isValidOrder(incoming(), orderId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isStoreOwner()
+        && isValidId(orderId)
+        && isValidOrder(incoming(), orderId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isStoreOwner() && isValidId(orderId);
     }
   }
 }
