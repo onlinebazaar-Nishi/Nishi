@@ -77,38 +77,57 @@ export function AuthModal({ onClose, onVerified }: AuthModalProps) {
     setGoogleBusy(true);
     try {
       const credential = await signInWithPopup(auth, googleProvider);
-      const idToken = await credential.user.getIdToken();
-      let profile: CustomerProfile;
+      const userEmail = credential.user.email || '';
+      const [localPart, domain = 'gmail.com'] = userEmail.split('@');
+      const masked =
+        localPart.length <= 2
+          ? `${localPart[0] || '*'}*@${domain}`
+          : `${localPart.slice(0, 2)}${'*'.repeat(Math.min(6, localPart.length - 2))}@${domain}`;
+
+      let profile: CustomerProfile = {
+        email: userEmail,
+        maskedEmail: masked,
+        displayAlias: credential.user.displayName?.trim() || localPart || 'User',
+        photoURL: credential.user.photoURL || undefined,
+        authProvider: 'google',
+        ageVerified: true,
+        dobVerifiedAt: new Date().toISOString(),
+        defaultHideNameOnPayment: true,
+      };
+
       try {
+        const idToken = await credential.user.getIdToken();
         const result = await loginWithGoogleIdToken(idToken);
         profile = result.user;
       } catch (apiErr) {
-        if ((apiErr as { code?: string }).code !== 'STATIC_HOST') throw apiErr;
-        const userEmail = credential.user.email || '';
-        const [localPart, domain = 'gmail.com'] = userEmail.split('@');
-        const masked =
-          localPart.length <= 2
-            ? `${localPart[0] || '*'}*@${domain}`
-            : `${localPart.slice(0, 2)}${'*'.repeat(Math.min(6, localPart.length - 2))}@${domain}`;
-        profile = {
-          email: userEmail,
-          maskedEmail: masked,
-          displayAlias: credential.user.displayName?.trim() || localPart || 'User',
-          photoURL: credential.user.photoURL || undefined,
-          authProvider: 'google',
-          ageVerified: true,
-          dobVerifiedAt: new Date().toISOString(),
-          defaultHideNameOnPayment: true,
-        };
+        const code = (apiErr as { code?: string }).code;
+        if (code !== 'STATIC_HOST') {
+          throw apiErr;
+        }
       }
-      await syncGoogleUserProfile(credential.user);
+
+      try {
+        await syncGoogleUserProfile(credential.user);
+      } catch {
+        // Allow sign-in to complete even if profile sync is temporarily slow
+      }
       onVerified(profile);
     } catch (err) {
       const fbErr = err as Error & { code?: string };
-      if (fbErr.code === 'auth/popup-closed-by-user' || fbErr.code === 'auth/cancelled-popup-request') {
+      if (
+        fbErr.code === 'auth/popup-closed-by-user' ||
+        fbErr.code === 'auth/cancelled-popup-request'
+      ) {
         setNotice(null);
       } else if (fbErr.code === 'auth/popup-blocked') {
         setNotice('ব্রাউজার পপআপ ব্লক করেছে। পপআপ অনুমতি দিয়ে আবার Google বাটনে ট্যাপ করুন।');
+      } else if (fbErr.code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        setNotice(
+          `এই ডোমেইনটি (${host}) এখনো Firebase Authorized Domains-এ যুক্ত করা হয়নি। Firebase Console → Authentication → Settings → Authorized domains-এ এটি যুক্ত করুন।`
+        );
+      } else if (fbErr.code === 'auth/network-request-failed') {
+        setNotice('ইন্টারনেট সংযোগ দুর্বল। নেটওয়ার্ক চেক করে আবার চেষ্টা করুন।');
       } else {
         setNotice('Google দিয়ে প্রবেশ করতে আবার চেষ্টা করুন।');
       }

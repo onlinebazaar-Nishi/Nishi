@@ -39,7 +39,9 @@ import {
 // Session tokens are held strictly in JS memory (never localStorage/sessionStorage)
 let sessionToken: string | null = null;
 let adminToken: string | null = null;
-let staticModeDetected = false;
+let staticModeDetected =
+  typeof window !== 'undefined' &&
+  /(?:^|\.)github\.io$/i.test(window.location.hostname);
 let staticAdminAuthed = false;
 
 const STATIC_ORDERS_KEY = 'nishi_static_orders_v1';
@@ -135,7 +137,21 @@ export function setAdminToken(token: string | null): void {
   adminToken = token;
 }
 
+function makeStaticHostError(status = 0): Error & { code?: string; status?: number } {
+  const error = new Error('স্ট্যাটিক হোস্টিং মোড সক্রিয়।') as Error & {
+    code?: string;
+    status?: number;
+  };
+  error.code = 'STATIC_HOST';
+  error.status = status;
+  return error;
+}
+
 async function apiFetch<T>(url: string, options: RequestInit = {}, useAdminToken = false): Promise<T> {
+  if (staticModeDetected) {
+    throw makeStaticHostError(0);
+  }
+
   const headers = new Headers(options.headers);
   if (!headers.has('Content-Type') && options.body) {
     headers.set('Content-Type', 'application/json');
@@ -150,25 +166,16 @@ async function apiFetch<T>(url: string, options: RequestInit = {}, useAdminToken
     res = await fetch(url, { ...options, headers });
   } catch {
     staticModeDetected = true;
-    const error = new Error('সার্ভারে সংযোগ পাওয়া যায়নি।') as Error & {
-      code?: string;
-      status?: number;
-    };
-    error.code = 'STATIC_HOST';
-    error.status = 0;
-    throw error;
+    throw makeStaticHostError(0);
   }
 
   const contentType = res.headers.get('content-type') || '';
-  if (res.status === 404 && !contentType.includes('application/json')) {
+  if (
+    !contentType.includes('application/json') &&
+    (res.status === 404 || res.status === 405 || res.status === 501)
+  ) {
     staticModeDetected = true;
-    const error = new Error('স্ট্যাটিক হোস্টিং মোড সক্রিয়।') as Error & {
-      code?: string;
-      status?: number;
-    };
-    error.code = 'STATIC_HOST';
-    error.status = 404;
-    throw error;
+    throw makeStaticHostError(res.status);
   }
 
   let payload: unknown = null;
@@ -746,7 +753,10 @@ export async function uploadAdminMedia(
 
     xhr.onload = async () => {
       const respType = xhr.getResponseHeader('content-type') || '';
-      if (xhr.status === 404 && !respType.includes('application/json')) {
+      if (
+        !respType.includes('application/json') &&
+        (xhr.status === 404 || xhr.status === 405 || xhr.status === 501)
+      ) {
         staticModeDetected = true;
         try {
           const localUrl = await saveLocalMedia(file);
