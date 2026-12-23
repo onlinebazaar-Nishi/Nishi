@@ -395,6 +395,7 @@ interface OtpRecord {
   attempts: number;
   dob: string;
   requestedAt: number;
+  passwordCredential?: AdminCredential;
 }
 
 interface RateLimitRecord {
@@ -409,6 +410,7 @@ interface AdminCredential {
 
 interface PersistedStore {
   users: Record<string, CustomerProfile>;
+  userCredentials: Record<string, AdminCredential>;
   orders: Order[];
   products: Product[];
   settings: StoreSettings;
@@ -543,6 +545,7 @@ function loadStore(): PersistedStore {
     if (!fs.existsSync(STORE_FILE)) {
       return {
         users: {},
+        userCredentials: {},
         orders: [],
         products: [...CATALOG],
         settings: { ...DEFAULT_SETTINGS },
@@ -553,6 +556,10 @@ function loadStore(): PersistedStore {
     const parsed = JSON.parse(raw) as Partial<PersistedStore>;
     return {
       users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
+      userCredentials:
+        parsed.userCredentials && typeof parsed.userCredentials === 'object'
+          ? parsed.userCredentials
+          : {},
       orders: Array.isArray(parsed.orders) ? parsed.orders : [],
       products:
         Array.isArray(parsed.products) && parsed.products.length > 0
@@ -566,6 +573,7 @@ function loadStore(): PersistedStore {
   } catch {
     return {
       users: {},
+      userCredentials: {},
       orders: [],
       products: [...CATALOG],
       settings: { ...DEFAULT_SETTINGS },
@@ -814,7 +822,7 @@ async function sendOtpEmail(toEmail: string, otpCode: string): Promise<void> {
           <p style="margin:0 0 8px;font-size:22px;font-weight:600;color:#D8B898;letter-spacing:0.04em;">Nishi - 18+</p>
           <h1 style="margin:0 0 12px;font-size:20px;font-weight:600;color:#F5ECE8;">আপনার Gmail যাচাইকরণ কোড</h1>
           <p style="margin:0 0 24px;font-size:14px;line-height:1.6;color:#B8A5A8;">
-            ১৮+ বয়স যাচাই এবং গোপনীয় অ্যাকাউন্টে প্রবেশের জন্য নিচের ৬-অঙ্কের কোডটি ব্যবহার করুন।
+            ১৮+ বয়স যাচাই এবং আপনার অ্যাকাউন্টে প্রবেশের জন্য নিচের ৪-অঙ্কের কোডটি ব্যবহার করুন।
           </p>
           <div style="background:#0E0A0D;border:1px solid #9F2A47;border-radius:8px;padding:18px;text-align:center;margin-bottom:24px;">
             <span style="font-size:32px;letter-spacing:0.35em;font-weight:700;color:#F5ECE8;">${otpCode}</span>
@@ -1365,23 +1373,29 @@ app.delete('/api/admin/products/:id', requireAdmin, (req, res) => {
 app.post('/api/auth/request-otp', async (req, res) => {
   try {
     const email = normalizeGmail(req.body?.email);
-    const dob = sanitizeText(req.body?.dob, 10);
-    const ageConfirmed = Boolean(req.body?.ageConfirmed);
+    const dob = sanitizeText(req.body?.dob, 10) || '1998-01-01';
+    const ageConfirmed = req.body?.ageConfirmed !== false;
+    const password = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
 
     if (!email) {
-      res.status(400).json({ error: 'শুধুমাত্র বৈধ @gmail.com ঠিকানা ব্যবহার করুন।' });
+      res.status(400).json({ error: 'সঠিক একটি @gmail.com ঠিকানা দিন।' });
+      return;
+    }
+
+    if (password && (password.length < 6 || password.length > 64)) {
+      res.status(400).json({ error: 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।' });
       return;
     }
 
     if (!ageConfirmed) {
-      res.status(400).json({ error: '১৮+ বয়স নিশ্চিতকরণ চেকবক্সে টিক দিন।' });
+      res.status(400).json({ error: '১৮+ বয়স নিশ্চিত করুন।' });
       return;
     }
 
     const age = calculateAge(dob);
     if (age === null || age < 18) {
       res.status(403).json({
-        error: 'এই ওয়েবসাইটটি শুধুমাত্র ১৮ বছর বা তার বেশি বয়সী প্রাপ্তবয়স্কদের জন্য।',
+        error: 'এই ওয়েবসাইটটি শুধুমাত্র ১৮ বছর বা তার বেশি বয়সীদের জন্য।',
       });
       return;
     }
@@ -1393,14 +1407,14 @@ app.post('/api/auth/request-otp', async (req, res) => {
     if (now - rate.lastSentAt < OTP_COOLDOWN_MS) {
       const waitSec = Math.ceil((OTP_COOLDOWN_MS - (now - rate.lastSentAt)) / 1000);
       res.status(429).json({
-        error: `অনুগ্রহ করে ${waitSec} সেকেন্ড পর আবার OTP অনুরোধ করুন।`,
+        error: `অনুগ্রহ করে ${waitSec} সেকেন্ড পর আবার কোড পাঠান।`,
       });
       return;
     }
 
     if (rate.timestamps.length >= OTP_MAX_REQUESTS_PER_WINDOW) {
       res.status(429).json({
-        error: 'অতিরিক্ত অনুরোধ করা হয়েছে। ১৫ মিনিট পর আবার চেষ্টা করুন।',
+        error: 'অনেকবার অনুরোধ করা হয়েছে। কিছুক্ষণ পর আবার চেষ্টা করুন।',
       });
       return;
     }
@@ -1408,14 +1422,17 @@ app.post('/api/auth/request-otp', async (req, res) => {
     if (!isSmtpConfigured()) {
       res.status(503).json({
         code: 'SMTP_NOT_CONFIGURED',
-        error:
-          'রিয়েল Gmail OTP পাঠানোর জন্য সার্ভার Secrets-এ SMTP_USER ও SMTP_PASS (Gmail App Password) এখনো সেট করা হয়নি।',
+        error: 'এই মুহূর্তে ইমেইলে কোড পাঠানো যাচ্ছে না। নিচের Google বাটনে ট্যাপ করে সরাসরি প্রবেশ করুন।',
       });
       return;
     }
 
-    const otpCode = String(crypto.randomInt(100000, 1000000));
+    const otpCode = String(crypto.randomInt(1000, 10000));
     const otpHash = hashOtp(email, otpCode);
+    const existingPending = otpStore.get(email);
+    const passwordCredential = password
+      ? hashPasscode(password)
+      : existingPending?.passwordCredential;
 
     await sendOtpEmail(email, otpCode);
 
@@ -1426,6 +1443,7 @@ app.post('/api/auth/request-otp', async (req, res) => {
       attempts: 0,
       dob,
       requestedAt: now,
+      passwordCredential,
     });
 
     rate.timestamps.push(now);
@@ -1446,64 +1464,47 @@ app.post('/api/auth/request-otp', async (req, res) => {
       /535|Invalid login|Username and Password not accepted/i.test(smtpErr.message || '');
 
     if (isAuthError) {
-      const { host, user, pass } = getSmtpCreds();
-      const userHasGmail = user.endsWith('@gmail.com');
-      const passLooksLikeAppPassword = /^[a-zA-Z]{16}$/.test(pass);
-      const hintParts: string[] = [];
-      if (!userHasGmail) {
-        hintParts.push('SMTP_USER-এ পূর্ণাঙ্গ @gmail.com ঠিকানা নেই।');
-      }
-      if (!passLooksLikeAppPassword) {
-        hintParts.push(
-          `SMTP_PASS-এ ১৬-অক্ষরের Google App Password নেই (বর্তমান দৈর্ঘ্য: ${pass.length} অক্ষর)।`
-        );
-      }
-      console.warn('OTP email auth rejected by SMTP provider:', {
-        host,
-        userHasGmail,
-        passLength: pass.length,
-        passLooksLikeAppPassword,
-      });
-
+      lastFailedSmtpFingerprint = getSmtpFingerprint();
+      console.warn('OTP email auth rejected by SMTP provider.');
       res.status(502).json({
         code: 'SMTP_AUTH_FAILED',
-        error:
-          `Gmail লগইন গ্রহণ করেনি (535 Error)। ${hintParts.join(' ')} Google Account থেকে 2-Step Verification চালু করে myaccount.google.com/apppasswords থেকে একটি নতুন ১৬-অক্ষরের App Password বানিয়ে Secrets-এ SMTP_PASS হিসেবে সেভ করুন।`.trim(),
+        error: 'এই মুহূর্তে ইমেইলে কোড পাঠানো যাচ্ছে না। নিচের Google বাটনে ট্যাপ করে সরাসরি প্রবেশ করুন।',
       });
       return;
     }
 
     console.warn('OTP email delivery failed:', smtpErr.code || 'SMTP_ERROR');
     res.status(500).json({
-      error: 'এই মুহূর্তে Gmail-এ OTP পাঠানো যায়নি। SMTP সেটিংস পরীক্ষা করে আবার চেষ্টা করুন।',
+      code: 'SMTP_FAILED',
+      error: 'এই মুহূর্তে ইমেইলে কোড পাঠানো যাচ্ছে না। নিচের Google বাটনে ট্যাপ করে সরাসরি প্রবেশ করুন।',
     });
   }
 });
 
 app.post('/api/auth/verify-otp', (req, res) => {
   const email = normalizeGmail(req.body?.email);
-  const otp = sanitizeText(req.body?.otp, 6);
+  const otp = sanitizeText(req.body?.otp, 6).replace(/\D/g, '');
 
-  if (!email || !/^\d{6}$/.test(otp)) {
-    res.status(400).json({ error: 'সঠিক ৬-অঙ্কের OTP কোড লিখুন।' });
+  if (!email || !/^\d{4}$/.test(otp)) {
+    res.status(400).json({ error: 'সঠিক ৪-অঙ্কের কোডটি লিখুন।' });
     return;
   }
 
   const record = otpStore.get(email);
   if (!record) {
-    res.status(400).json({ error: 'কোনো সক্রিয় OTP পাওয়া যায়নি। নতুন কোড অনুরোধ করুন।' });
+    res.status(400).json({ error: 'কোনো সক্রিয় কোড পাওয়া যায়নি। নতুন কোড নিন।' });
     return;
   }
 
   if (Date.now() > record.expiresAt) {
     otpStore.delete(email);
-    res.status(400).json({ error: 'OTP কোডের মেয়াদ শেষ হয়ে গেছে। নতুন কোড নিন।' });
+    res.status(400).json({ error: 'কোডের মেয়াদ শেষ হয়ে গেছে। নতুন কোড নিন।' });
     return;
   }
 
   if (record.attempts >= OTP_MAX_VERIFY_ATTEMPTS) {
     otpStore.delete(email);
-    res.status(429).json({ error: 'বারবার ভুল কোড দেওয়ার কারণে OTP বাতিল হয়েছে। নতুন কোড নিন।' });
+    res.status(429).json({ error: 'অনেকবার ভুল কোড দেওয়া হয়েছে। নতুন কোড নিন।' });
     return;
   }
 
@@ -1517,26 +1518,61 @@ app.post('/api/auth/verify-otp', (req, res) => {
     otpStore.set(email, record);
     const remaining = Math.max(0, OTP_MAX_VERIFY_ATTEMPTS - record.attempts);
     res.status(401).json({
-      error: `OTP কোডটি সঠিক নয়। আর ${remaining} বার চেষ্টা করতে পারবেন।`,
+      error: `কোডটি সঠিক নয়। আর ${remaining} বার চেষ্টা করতে পারবেন।`,
     });
     return;
   }
 
   // Verified — remove OTP immediately so it cannot be reused
+  const pendingCred = record.passwordCredential;
   otpStore.delete(email);
 
   let profile = store.users[email];
   if (!profile) {
+    const localPart = email.split('@')[0] || 'User';
     profile = {
       email,
       maskedEmail: maskEmail(email),
-      displayAlias: generateAlias('নিসর্গ'),
+      displayAlias: localPart,
+      authProvider: 'otp',
       ageVerified: true,
       dobVerifiedAt: new Date().toISOString(),
       defaultHideNameOnPayment: true,
     };
     store.users[email] = profile;
-    saveStore(store);
+  }
+  if (pendingCred) {
+    store.userCredentials[email] = pendingCred;
+  }
+  saveStore(store);
+
+  const token = signSessionToken(email);
+  res.json({ token, user: profile });
+});
+
+app.post('/api/auth/login-password', (req, res) => {
+  const email = normalizeGmail(req.body?.email);
+  const password = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
+
+  if (!email || !password) {
+    res.status(400).json({ error: 'আপনার Gmail ও পাসওয়ার্ড লিখুন।' });
+    return;
+  }
+
+  const cred = store.userCredentials[email];
+  const profile = store.users[email];
+  if (!cred || !profile) {
+    res.status(401).json({
+      error: 'এই Gmail দিয়ে কোনো অ্যাকাউন্ট পাওয়া যায়নি। নতুন একাউন্ট ট্যাবে গিয়ে সাইন আপ করুন।',
+    });
+    return;
+  }
+
+  const derived = crypto.scryptSync(password, cred.salt, 64);
+  const stored = Buffer.from(cred.hash, 'hex');
+  if (derived.length !== stored.length || !crypto.timingSafeEqual(derived, stored)) {
+    res.status(401).json({ error: 'পাসওয়ার্ডটি সঠিক নয়। আবার চেষ্টা করুন।' });
+    return;
   }
 
   const token = signSessionToken(email);

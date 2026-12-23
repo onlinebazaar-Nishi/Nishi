@@ -6,6 +6,7 @@ import {
   Lock,
   LogOut,
   Plus,
+  RefreshCw,
   Save,
   Shield,
   Trash2,
@@ -39,7 +40,11 @@ import {
   updateAdminSettings,
   uploadAdminMedia,
 } from '../lib/api.ts';
-import { isCurrentUserStoreOwner, seedProductsToCloud } from '../lib/firestoreStore.ts';
+import {
+  isCurrentUserStoreOwner,
+  seedProductsToCloud,
+  subscribeAllOrdersFromCloud,
+} from '../lib/firestoreStore.ts';
 import {
   CATEGORY_ORDER,
   formatBDT,
@@ -193,6 +198,23 @@ export function PersonalAdminView({
   useEffect(() => {
     void loadStatusAndData();
   }, [user?.email]);
+
+  useEffect(() => {
+    if (!status?.authenticated || mode !== 'admin' || !isCurrentUserStoreOwner()) {
+      return;
+    }
+    const unsub = subscribeAllOrdersFromCloud((cloudOrders) => {
+      setOrders((prev) => {
+        const byId = new Map<string, Order>();
+        for (const o of prev) byId.set(o.id, o);
+        for (const o of cloudOrders) byId.set(o.id, o);
+        return Array.from(byId.values()).sort(
+          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
+      });
+    });
+    return () => unsub();
+  }, [status?.authenticated, mode, user?.email]);
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -451,9 +473,10 @@ export function PersonalAdminView({
   };
 
   const handleOrderStatus = async (orderId: string, newStatus: OrderStatus) => {
+    const existingOrder = orders.find((o) => o.id === orderId);
     setBusyOrderId(orderId);
     try {
-      const updated = await updateAdminOrderStatus(orderId, newStatus);
+      const updated = await updateAdminOrderStatus(orderId, newStatus, existingOrder);
       setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
       onOrdersSynced?.(updated.id, updated.status);
       onToast(newStatus === 'confirmed' ? 'অর্ডার কনফার্ম করা হয়েছে' : 'অর্ডারের অবস্থা আপডেট হয়েছে');
@@ -1182,11 +1205,23 @@ export function PersonalAdminView({
                 {orders.filter((o) => o.status === 'pending_verification').length}
               </p>
             </div>
-            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl p-5 col-span-2 sm:col-span-1">
-              <p className="text-xs text-[var(--text-muted)] mb-1">মোট বিক্রয়</p>
-              <p className="text-2xl font-semibold text-[var(--text-accent)] tabular-nums">
-                {formatBDT(totalRevenue)}
-              </p>
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl p-5 col-span-2 sm:col-span-1 flex items-center justify-between gap-2">
+              <div>
+                <p className="text-xs text-[var(--text-muted)] mb-1">মোট বিক্রয়</p>
+                <p className="text-2xl font-semibold text-[var(--text-accent)] tabular-nums">
+                  {formatBDT(totalRevenue)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadStatusAndData()}
+                disabled={loadingOrders}
+                className="p-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-60 transition-colors"
+                aria-label="অর্ডার রিফ্রেশ করুন"
+                title="রিফ্রেশ করুন"
+              >
+                <RefreshCw className={`w-4 h-4 ${loadingOrders ? 'animate-spin' : ''}`} />
+              </button>
             </div>
           </div>
 

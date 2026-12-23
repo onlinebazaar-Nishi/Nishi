@@ -10,6 +10,7 @@ import type {
   StoreSettings,
 } from '../../shared/types.ts';
 import { FALLBACK_CATALOG } from './catalogFallback.ts';
+import { auth } from './firebase.ts';
 import {
   createOrderInCloud,
   deleteOrderFromCloud,
@@ -249,8 +250,9 @@ export async function fetchProducts(): Promise<Product[]> {
 
 export async function requestGmailOtp(params: {
   email: string;
-  dob: string;
-  ageConfirmed: boolean;
+  password?: string;
+  dob?: string;
+  ageConfirmed?: boolean;
 }): Promise<{
   sent: boolean;
   maskedEmail: string;
@@ -271,6 +273,21 @@ export async function verifyGmailOtp(params: {
     method: 'POST',
     body: JSON.stringify(params),
   });
+  setAuthToken(result.token);
+  return result;
+}
+
+export async function loginWithGmailPassword(params: {
+  email: string;
+  password: string;
+}): Promise<{ token: string; user: CustomerProfile }> {
+  const result = await apiFetch<{ token: string; user: CustomerProfile }>(
+    '/api/auth/login-password',
+    {
+      method: 'POST',
+      body: JSON.stringify(params),
+    }
+  );
   setAuthToken(result.token);
   return result;
 }
@@ -351,12 +368,18 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
       method: 'POST',
       body: JSON.stringify(input),
     });
+    if (auth.currentUser?.uid) {
+      void createOrderInCloud(data.order).catch(() => {});
+    }
     return data.order;
   } catch (err) {
     if ((err as { code?: string }).code === 'STATIC_HOST') {
+      const catalog = readCachedProducts() || readStaticProducts();
       const items = input.items
         .map((line) => {
-          const product = FALLBACK_CATALOG.find((p) => p.id === line.productId);
+          const product =
+            catalog.find((p) => p.id === line.productId) ||
+            FALLBACK_CATALOG.find((p) => p.id === line.productId);
           if (!product) return null;
           const variant = product.variants.find((v) => v.id === line.variantId) || product.variants[0];
           const unitPrice = variant.price;
@@ -372,16 +395,18 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
         })
         .filter((x): x is NonNullable<typeof x> => Boolean(x));
 
+      const settings = readCachedSettings() || readStaticSettings();
       const subtotal = items.reduce((s, i) => s + i.lineTotal, 0);
       const deliveryFee =
-        subtotal >= DEFAULT_PUBLIC_CONFIG.freeDeliveryThreshold
+        subtotal >= (settings.freeDeliveryThreshold ?? DEFAULT_PUBLIC_CONFIG.freeDeliveryThreshold)
           ? 0
-          : DEFAULT_PUBLIC_CONFIG.deliveryFees[input.deliveryZone];
+          : (settings.deliveryFees?.[input.deliveryZone] ??
+            DEFAULT_PUBLIC_CONFIG.deliveryFees[input.deliveryZone]);
       const ref = makeStaticRefCode();
       const order: Order = {
         id: `ord-${Date.now()}`,
         referenceCode: ref,
-        ownerEmail: 'local-preview',
+        ownerEmail: auth.currentUser?.email || 'customer',
         items,
         subtotal,
         deliveryFee,
@@ -404,10 +429,8 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
       };
       const nextStatic = [order, ...readStaticOrders()];
       writeStaticOrders(nextStatic);
-      try {
-        await createOrderInCloud(order);
-      } catch {
-        // Keep local copy if offline or unauthenticated
+      if (auth.currentUser?.uid) {
+        await createOrderInCloud(order).catch(() => {});
       }
       return order;
     }
@@ -560,13 +583,18 @@ export async function fetchAdminOrders(): Promise<Order[]> {
     return data.orders;
   } catch (err) {
     if ((err as { code?: string }).code === 'STATIC_HOST') {
+      const localOrders = readStaticOrders();
       try {
         const cloud = await fetchAllOrdersFromCloud();
-        if (cloud.length > 0) return cloud;
+        const byId = new Map<string, Order>();
+        for (const order of localOrders) byId.set(order.id, order);
+        for (const order of cloud) byId.set(order.id, order);
+        return Array.from(byId.values()).sort(
+          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
       } catch {
-        // Fallback to local
+        return localOrders;
       }
-      return readStaticOrders();
     }
     throw err;
   }
@@ -574,7 +602,8 @@ export async function fetchAdminOrders(): Promise<Order[]> {
 
 export async function updateAdminOrderStatus(
   orderId: string,
-  status: OrderStatus
+  status: OrderStatus,
+  currentOrder?: Order
 ): Promise<Order> {
   try {
     const data = await apiFetch<{ order: Order }>(
@@ -592,39 +621,19 @@ export async function updateAdminOrderStatus(
   } catch (err) {
     if ((err as { code?: string }).code === 'STATIC_HOST') {
       if (isCurrentUserStoreOwner()) {
-        await updateOrderStatusInCloud(orderId, status).catch(() => {});
+        await updateOrderStatusInCloud(orderId, status);
       }
       const orders = readStaticOrders();
       const target = orders.find((o) => o.id === orderId);
       if (target) {
         target.status = status;
         writeStaticOrders(orders);
-        return target;
+        return { ...target };
       }
-      return {
-        id: orderId,
-        referenceCode: '',
-        ownerEmail: '',
-        items: [],
-        subtotal: 0,
-        deliveryFee: 0,
-        total: 0,
-        deliveryZone: 'dhaka',
-        recipientDisplay: '',
-        recipientNameHidden: false,
-        phone: '',
-        address: '',
-        deliveryCodeWord: '',
-        courierNote: '',
-        plainPackagingLabel: '',
-        paymentMethod: 'bkash',
-        hideNameOnPayment: false,
-        paymentBillingAlias: '',
-        paymentSenderNumber: '',
-        paymentTrxId: '',
-        status,
-        createdAt: new Date().toISOString(),
-      };
+      if (currentOrder) {
+        return { ...currentOrder, status };
+      }
+      throw new Error('অর্ডারটি খুঁজে পাওয়া যায়নি।');
     }
     throw err;
   }

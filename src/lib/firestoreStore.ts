@@ -463,6 +463,30 @@ export async function fetchAllOrdersFromCloud(): Promise<Order[]> {
   }
 }
 
+export function subscribeAllOrdersFromCloud(
+  onData: (orders: Order[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  if (!isCurrentUserStoreOwner()) {
+    return () => {};
+  }
+  const path = 'orders';
+  const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(100));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) =>
+        mapDocToOrder(d.id, d.data() as Record<string, unknown>)
+      );
+      onData(list);
+    },
+    (error) => {
+      console.warn('Orders live sync unavailable:', error.message);
+      onError?.(error);
+    }
+  );
+}
+
 export async function fetchMyOrdersFromCloud(): Promise<Order[]> {
   const uid = auth.currentUser?.uid;
   if (!uid) return [];
